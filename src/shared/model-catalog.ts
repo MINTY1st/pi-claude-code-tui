@@ -33,12 +33,13 @@ const THINKING_OFF_SHAPE_BY_ID = new Map<string, ThinkingOffShape>();
 // Claude Code のカタログの supportsThinkingOff は全モデル false でこの違いを表さないため、実測した ID を持つ
 const BETWEEN_TOOLS_THINKING_OFF_IDS: ReadonlySet<string> = new Set(["claude-sonnet-5-5"]);
 
+// Claude Code 2.1.333 が initialize で返したカタログの写し（2026-12-05 実測）。起動直後と探索に失敗したときに使う
 const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
   {
     value: "default",
-    resolvedModel: "claude-opus-5-5[1m]",
+    resolvedModel: "claude-opus-5-5",
     displayName: "Default (recommended)",
-    description: "Opus 5.5 with 1M context · Best for everyday, complex tasks",
+    description: "Opus 5.5 · Best for everyday, complex tasks",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
@@ -46,10 +47,10 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportsAutoMode: true,
   },
   {
-    value: "opus[1m]",
-    resolvedModel: "claude-opus-5-5[1m]",
-    displayName: "Opus (1M context)",
-    description: "Opus 5.5 with 1M context · Best for everyday, complex tasks",
+    value: "opus",
+    resolvedModel: "claude-opus-5-5",
+    displayName: "Opus",
+    description: "Opus 5.5 · Best for everyday, complex tasks",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
@@ -57,20 +58,21 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportsAutoMode: true,
   },
   {
-    value: "claude-fable-5-1[1m]",
-    resolvedModel: "claude-fable-5-1",
+    value: "claude-fable-5-2[1m]",
+    resolvedModel: "claude-fable-5-2",
     displayName: "Fable",
-    description: "Fable 5.1 · Most capable for the hardest and longest-running tasks",
+    description: "Fable 5.2 · Most capable for your hardest and longest-running tasks",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
+    supportsFastMode: true,
     supportsAutoMode: true,
   },
   {
     value: "sonnet",
-    resolvedModel: "claude-sonnet-5",
+    resolvedModel: "claude-sonnet-5-5",
     displayName: "Sonnet",
-    description: "Sonnet 5 · Efficient for routine tasks",
+    description: "Sonnet 5.5 · Efficient for routine tasks",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
@@ -78,18 +80,22 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
   },
   {
     value: "haiku",
-    resolvedModel: "claude-haiku-4-5-20251001",
+    resolvedModel: "claude-haiku-5-5",
     displayName: "Haiku",
-    description: "Haiku 4.5 · Fastest for quick answers",
+    description: "Haiku 5.5 · Fastest for quick answers",
+    supportsEffort: true,
+    supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+    supportsAdaptiveThinking: true,
+    supportsAutoMode: true,
   },
 ];
 
 const ALIASES: Record<string, string> = {
-  sonnet: "claude-sonnet-5",
-  haiku: "claude-haiku-4-5-20251001",
+  sonnet: "claude-sonnet-5-5",
+  haiku: "claude-haiku-5-5",
   "claude-haiku-4-5": "claude-haiku-4-5-20251001",
   opus: "claude-opus-5-5",
-  fable: "claude-fable-5-1",
+  fable: "claude-fable-5-2",
 };
 
 function withoutContextSuffix(model: string): string {
