@@ -12,6 +12,7 @@ import {
   prepareTools,
   TOOL_PREFIX,
 } from "../src/request/transcript.ts";
+import { modelFromDiscovery } from "../src/shared/model-catalog.ts";
 
 const usage = {
   input: 1,
@@ -302,6 +303,11 @@ test("buildExtraBody returns an independent thinking-off object on every call", 
 });
 
 test("buildExtraBody omits thinking for models without adaptive thinking when reasoning is set", () => {
+  modelFromDiscovery({
+    value: "claude-haiku-4-5-20251001",
+    displayName: "Haiku 4.5",
+    description: "Haiku 4.5 · Fastest for quick answers",
+  });
   const body = buildExtraBody("claude-haiku-4-5-20251001", [], { reasoning: "low" });
   assert.equal("thinking" in body, false);
   assert.deepEqual(body.output_config, { effort: "low" });
