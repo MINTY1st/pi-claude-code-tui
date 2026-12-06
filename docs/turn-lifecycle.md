@@ -9,7 +9,7 @@ This describes how one Pi call runs through the interactive TUI path (`src/tui/t
 3. **Submit** — `continue` is pasted into the TUI. Its only purpose is to make Claude Code send one request.
 4. **Wait for the end of the turn** — `waitIdle` watches the screen (see below).
 5. **Collect the result** — the response captured by the relay is checked and returned to Pi (see [Errors and retries](errors-and-retries.md)).
-6. **Clear** — `/clear` is sent in the background so the TUI's own history is empty before the next turn. If it does not come back, the worker is marked broken and replaced next time.
+6. **Clear** — when the worker is retained, `/clear` is sent in the background so the TUI's own history is empty before the next turn. `clearFinished` accepts either a redrawn empty prompt (`❯`) or the idle footer hint (`? for shortcuts`), because Claude Code 2.1.337's Ink differential renderer keeps the existing `❯` cell and only redraws the cleared input tail and `? for shortcuts`. When the next turn acquires the cached worker, it waits for the pending `/clear`; if `/clear` failed, the broken worker is closed and replaced with a fresh one, and the `/clear` failure message is recorded in `relay.clearError` (or appended if starting the replacement also fails).
 
 ## Detecting the end of a turn
 

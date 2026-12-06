@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bracketedPaste, createTerminalResponder, plainScreen, promptAfterBusy, screenState, terminalReplies, turnFinished } from "../src/tui/tui-screen.ts";
+import { bracketedPaste, clearFinished, createTerminalResponder, plainScreen, promptAfterBusy, screenState, terminalReplies, turnFinished } from "../src/tui/tui-screen.ts";
 
 test("plainScreen は CSI・OSC のエスケープを空白に置き換える", () => {
   assert.equal(plainScreen("\x1b[2J\x1b[1;1H❯ \x1b]0;title\x07ok"), "  ❯  ok");
@@ -120,4 +120,29 @@ test("境界値: esc to interrupt の直後の入力欄は真、直前の入力�
 test("反例: 終了行がある画面の判定（turnFinished）は promptAfterBusy の追加で変わらない", () => {
   assert.equal(turnFinished(`${BUSY_FRAME} ✻ Brewed for done 1:27 AM ${IDLE_REDRAW}`), true);
   assert.equal(turnFinished(`${BUSY_FRAME} ${IDLE_REDRAW}`), false);
+});
+
+// Claude Code 2.1.337 の実機で /clear の Enter 直後に届いた差分描画（入力欄左端の ❯ は変わらず再送されない）
+const CLEAR_DIFF_TURN1 = "\x1b[H\r\x1b[1C\x1b[6B\x1b[48;5;237m \x1b[38;5;231m/clear\x1b[39m  \r\x1b[2B\x1b[49m\x1b[K\r\x1b[2B\x1b[K\r\x1b[2C\x1b[35B\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\r\x1b[18C\x1b[2B\x1b[38;5;246m · ? for shortcuts · ← for agents\x1b[39m\x1b[50;1H\x1b[48;3H";
+const CLEAR_DIFF_TURN2 = "\x1b[H\r\x1b[8B\x1b[K\r\x1b[2B\x1b[K\r\x1b[2B\x1b[K\r\x1b[2C\x1b[33B\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\r\x1b[18C\x1b[2B\x1b[38;5;246m · ? for shortcuts\x1b[39m\x1b[50;1H\x1b[48;3H";
+const CLEAR_DIFF_INITIAL = "\x1b[H\r\x1b[6B\x1b[48;5;237m\x1b[38;5;246m❯\x1b[39m \x1b[38;5;231m/clear\x1b[39m  \r\x1b[2C\x1b[39B\x1b[49m\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\r\x1b[18C\x1b[2B\x1b[38;5;246m · ? for shortcuts · ← for agents\x1b[39m\x1b[50;1H\x1b[48;3H";
+const CLEAR_SLASH_MENU = "\x1b[H\r\x1b[2C\x1b[45B\x1b[38;5;153m❯ /\x1b[1mclear\x1b[22m  Start a new session with empty context\r\x1b[2C\x1b[2B/clear\x1b[39m\x1b[7m \r\x1b[18C\x1b[2B\x1b[27m\x1b[K\x1b[50;1H\x1b[48;9H";
+
+test("clearFinished は ❯ が再送されない 2.1.337 の差分描画と、従来の ❯ 再描画の両方で真になる", () => {
+  assert.equal(clearFinished(plainScreen(CLEAR_DIFF_TURN1)), true);
+  assert.equal(clearFinished(plainScreen(CLEAR_DIFF_TURN2)), true);
+  assert.equal(clearFinished(plainScreen(CLEAR_DIFF_INITIAL)), true);
+  assert.equal(clearFinished("✻ Worked for 0s\r\n────\r\n❯\u00a0 \r\n────\r\n"), true);
+  assert.equal(clearFinished("✻ Thinking… (esc to interrupt)\r\n❯\u00a0"), true);
+  assert.equal(clearFinished("✻ Thinking… (esc to interrupt)\r\n · ? for shortcuts"), true);
+});
+
+test("反例: clearFinished はスラッシュ候補欄・履歴吹き出し単体・応答中・信頼確認・空出力では偽になる", () => {
+  assert.equal(clearFinished(""), false);
+  assert.equal(clearFinished(plainScreen(CLEAR_SLASH_MENU)), false);
+  assert.equal(clearFinished(" ❯   /clear "), false);
+  assert.equal(clearFinished("❯\u00a0 · esc to interrupt"), false);
+  assert.equal(clearFinished("? for shortcuts · esc to interrupt"), false);
+  assert.equal(clearFinished(trust("No")), false);
+  assert.equal(clearFinished("Select login method: ❯ 1. Claude account"), false);
 });

@@ -546,3 +546,100 @@ test("同時実行: 新しいセッション2つが並んで起動しても、�
     assert.equal(await startedCount(log), 6, "A と B は起動し直す");
   });
 });
+
+test("2.1.337 の差分描画（❯ を再送しない /clear）でも、同じ Claude Code プロセスを3ターン連続で使い回す", async () => {
+  await withFixture({}, async (upstream, input, log) => {
+    const diffInput = (text: string) => ({ ...input(text), env: { ...input(text).env, FAKE_CLEAR_MODE: "diff" } });
+    for (const text of ["1ターン目", "2ターン目", "3ターン目"]) {
+      const output = await runTuiRequest(diffInput(text));
+      assert.equal(output.relay.clearError, undefined);
+    }
+    assert.equal(await startedCount(log), 1);
+    assert.deepEqual(upstream.bodies.map((body) => JSON.parse(body).messages[0].content.at(-1).text), ["1ターン目", "2ターン目", "3ターン目"]);
+  });
+});
+
+test("pendingClear の実行中に次のターンが来ても完了を待ち、/clear が失敗したら壊れたプロセスを閉じて新しいプロセスへフォールバックし診断を残す", async (context) => {
+  const sessions: TuiSession[] = [];
+  const start = TuiSession.start;
+  context.mock.method(TuiSession, "start", (options: Parameters<typeof TuiSession.start>[0]) => {
+    const session = start.call(TuiSession, options);
+    sessions.push(session);
+    return session;
+  });
+  const clearGate = Promise.withResolvers<void>();
+  const originalClear = TuiSession.prototype.clear;
+  let clearCalls = 0;
+  context.mock.method(TuiSession.prototype, "clear", async function (this: TuiSession, timeoutMs: number) {
+    if (++clearCalls === 1) {
+      await clearGate.promise;
+      throw new Error("Claude Code did not come back from /clear within 15000ms: · ? for shortcuts missing");
+    }
+    return originalClear.call(this, timeoutMs);
+  });
+  await withFixture({}, async (_upstream, input, log) => {
+    await runTuiRequest(input("一つ目"));
+    const secondPromise = runTuiRequest(input("二つ目"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    clearGate.resolve();
+    const second = await secondPromise;
+    assert.equal(second.message.stop_reason, "end_turn");
+    assert.match(second.relay.clearError ?? "", /did not come back from \/clear within 15000ms: · \? for shortcuts missing/);
+    assert.equal(sessions[0]?.isAlive(), false, "壊れた最初の worker は閉じている");
+    assert.equal(sessions[1]?.isAlive(), true, "新しく作った worker が生きている");
+    const third = await runTuiRequest(input("三つ目"));
+    assert.equal(third.relay.clearError, undefined);
+    assert.equal(await startedCount(log), 2, "3ターン目は差し替えた worker を使い回す");
+  });
+});
+
+test("次のターンが来る前に pendingClear が既に失敗していた場合も、新しいプロセスへフォールバックして診断を残す", async (context) => {
+  const originalClear = TuiSession.prototype.clear;
+  let clearCalls = 0;
+  context.mock.method(TuiSession.prototype, "clear", async function (this: TuiSession, timeoutMs: number) {
+    if (++clearCalls === 1) throw new Error("Claude Code ended: unexpected EOF during /clear");
+    return originalClear.call(this, timeoutMs);
+  });
+  await withFixture({}, async (_upstream, input, log) => {
+    await runTuiRequest(input("一つ目"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const second = await runTuiRequest(input("二つ目"));
+    assert.match(second.relay.clearError ?? "", /unexpected EOF during \/clear/);
+    assert.equal(await startedCount(log), 2);
+  });
+});
+
+test("反例: /clear 失敗後のフォールバック起動まで失敗したときは、元の /clear 失敗理由もエラー文言に残す", async (context) => {
+  let startCalls = 0;
+  const start = TuiSession.start;
+  context.mock.method(TuiSession, "start", (options: Parameters<typeof TuiSession.start>[0]) => {
+    if (++startCalls === 2) return start.call(TuiSession, { ...options, env: { ...options.env, FAKE_SCREEN: "sign-in" } });
+    return start.call(TuiSession, options);
+  });
+  context.mock.method(TuiSession.prototype, "clear", async () => {
+    throw new Error("Claude Code did not come back from /clear within 15000ms: frozen prompt");
+  });
+  await withFixture({}, async (_upstream, input) => {
+    await runTuiRequest(input("一つ目"));
+    await assert.rejects(
+      runTuiRequest(input("二つ目")),
+      /claude auth login.*previous worker \/clear failed: Claude Code did not come back from \/clear within 15000ms: frozen prompt/,
+    );
+  });
+});
+
+test("反例: pendingClear 待機中に要求が中断されたら、待機を打ち切って上流へは送信しない", async (context) => {
+  const clearGate = Promise.withResolvers<void>();
+  context.mock.method(TuiSession.prototype, "clear", async () => {
+    await clearGate.promise;
+  });
+  await withFixture({}, async (upstream, input) => {
+    await runTuiRequest(input("一つ目"));
+    const controller = new AbortController();
+    const second = runTuiRequest({ ...input("中断する"), signal: controller.signal });
+    setTimeout(() => controller.abort(), 50);
+    await assert.rejects(second);
+    clearGate.resolve();
+    assert.equal(upstream.bodies.length, 1);
+  });
+});

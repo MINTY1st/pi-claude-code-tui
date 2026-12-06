@@ -81,16 +81,17 @@ async function withNodePtySession(
   const root = await mkdtemp(join(tmpdir(), "pty-backend-"));
   const listedMarker = join(root, "listed");
   await writeFile(listedMarker, "");
+  const { env: extraEnv, screen, ...rest } = overrides;
   const session = TuiSession.start({
     command: process.execPath,
     args: [fakeClaude],
     cwd: root,
-    env: { ...process.env, FAKE_SCREEN: overrides.screen ?? "prompt", FAKE_LOG: join(root, "input.log") },
+    env: { ...process.env, FAKE_SCREEN: screen ?? "prompt", FAKE_LOG: join(root, "input.log"), ...extraEnv },
     listedMarker,
     trustFolder: true,
     readyTimeoutMs: 10_000,
     backend: "node-pty",
-    ...overrides,
+    ...rest,
   });
   try {
     await body(session, root);
@@ -123,6 +124,14 @@ test("node-pty 経由でも、フォルダ信頼確認に ↓ と Enter で答�
 
 test("node-pty 経由でも、clear で /clear を送って入力待ちに戻るまで待つ", async () => {
   await withNodePtySession({}, async (session, root) => {
+    await session.ready();
+    await session.clear(10_000);
+    assert.ok((await inputs(root)).includes("/clear"));
+  });
+});
+
+test("node-pty 経由でも、❯ を再送しない 2.1.337 の差分描画で clear が完了する", async () => {
+  await withNodePtySession({ env: { FAKE_CLEAR_MODE: "diff" } }, async (session, root) => {
     await session.ready();
     await session.clear(10_000);
     assert.ok((await inputs(root)).includes("/clear"));

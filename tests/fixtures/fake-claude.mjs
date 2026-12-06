@@ -51,6 +51,8 @@ async function requestUpstream(pasted) {
 }
 
 const PROMPT = "\r\n────\r\n❯\u00a0\x1b[7m \x1b[27m\r\n────\r\n";
+// Claude Code 2.1.337 の差分描画。入力欄の ❯ は描き直さず、/clear の消去とヒント行「? for shortcuts」だけを送る
+const DIFF_CLEAR = "\x1b[H\r\x1b[8B\x1b[K\r\x1b[2C\x1b[37B\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\r\x1b[18C\x1b[2B\x1b[38;5;246m · ? for shortcuts · ← for agents\x1b[39m\x1b[50;1H\x1b[48;3H";
 const log = (text) => process.env.FAKE_LOG && appendFileSync(process.env.FAKE_LOG, JSON.stringify(text) + "\n");
 let screen = process.env.FAKE_SCREEN ?? "prompt";
 let trustChoice = "No";
@@ -92,8 +94,17 @@ process.stdin.on("data", (chunk) => {
   if (text === "/clear") { pasted = "/clear"; return; }
   if (text === "\r" && pasted) {
     const command = pasted === "/clear";
+    const clearMode = process.env.FAKE_CLEAR_MODE ?? "prompt";
     const words = pasted.slice(6, -6);
     pasted = "";
+    if (command && clearMode === "hang") {
+      process.stdout.write("\x1b[H\r\x1b[1C\x1b[6B /clear \r");
+      return;
+    }
+    if (command && clearMode === "diff") {
+      setTimeout(() => process.stdout.write(DIFF_CLEAR), 30);
+      return;
+    }
     process.stdout.write("✻ Thinking… (esc to interrupt)\r\n");
     if (!command && process.env.FAKE_PROMPT_WHILE_BUSY === "1") process.stdout.write(PROMPT);
     const spinner = command ? undefined : spin();

@@ -8,7 +8,7 @@ Starting Claude Code's TUI takes 2–7 seconds, so processes are reused across c
 - A worker idle for 15 minutes is closed.
 - When the cache is full, the least recently used idle worker is evicted to make room. If every cached worker is busy, the new call uses a disposable worker that is closed afterwards.
 - Concurrent calls in the same session and calls without a session ID always use disposable workers.
-- A worker is replaced if its `/clear` did not come back or its process has exited.
+- Before reusing a cached worker, `acquire` waits for its background `/clear` to finish. If `/clear` did not come back or the process has exited, the worker is closed and replaced with a fresh process, preserving the `/clear` error details in diagnostics.
 
 ## When a worker can be reused
 

@@ -43,6 +43,8 @@ export interface RunClaudeOutput {
     upstreamRequests: number;
     blockedRequests: number;
     requestId?: string;
+    /** Diagnostic message when a cached TUI worker failed `/clear` and was replaced with a fresh process. */
+    clearError?: string;
   };
   initialUserPrefix?: unknown[];
   initialSystemMessages?: unknown[];
