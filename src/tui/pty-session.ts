@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { defaultPtyBackend, type PtyBackend, type PtyProcess, startPty } from "./pty-process.ts";
-import { bracketedPaste, createTerminalResponder, plainScreen, promptAfterBusy, type ScreenState, screenState, turnFinished } from "./tui-screen.ts";
+import { bracketedPaste, clearFinished, createTerminalResponder, plainScreen, promptAfterBusy, type ScreenState, screenState, turnFinished } from "./tui-screen.ts";
 
 export interface TuiSessionOptions {
   command: string;
@@ -139,7 +139,7 @@ export class TuiSession {
     await sleep(SLASH_MENU_MS);
     this.raw = "";
     this.write("\r");
-    await this.poll(timeoutMs, () => "Claude Code did not come back from /clear", (state) => state === "prompt");
+    await this.poll(timeoutMs, () => "Claude Code did not come back from /clear", () => clearFinished(plainScreen(this.raw)));
   }
 
   async close(): Promise<void> {

@@ -68,10 +68,29 @@ function assertCompleteCapture(relay: TurnRelay): NativeMessage {
   return capturedMessage(relay);
 }
 
+async function waitWithSignal(promise: Promise<void> | undefined, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
+  if (!promise) return;
+  if (!signal) {
+    await promise;
+    return;
+  }
+  const { promise: aborted, reject } = Promise.withResolvers<never>();
+  const onAbort = () => reject(signal.reason ?? new DOMException("The operation was aborted", "AbortError"));
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    await Promise.race([promise, aborted]);
+    signal.throwIfAborted();
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 class TuiWorker {
   busy = false;
   lastUsed = Date.now();
   private pendingClear?: Promise<void>;
+  private clearFailure?: Error;
   private broken = false;
   private expiryTimer?: NodeJS.Timeout;
   private closing?: Promise<void>;
@@ -113,6 +132,12 @@ class TuiWorker {
 
   release(sessionId: string): void {
     this.busy = false;
+    if (this.closing || this.broken) return;
+    // 次のターンまでに TUI 側の履歴を空にしておく（Pi がツールを実行している間に済ませる）
+    this.pendingClear = this.session.clear(CLEAR_TIMEOUT_MS).catch((error: unknown) => {
+      this.clearFailure = error instanceof Error ? error : new Error(String(error));
+      this.broken = true;
+    });
     this.expiryTimer = setTimeout(() => {
       if (workers.get(sessionId) === this) workers.delete(sessionId);
       void this.close().catch(() => undefined);
@@ -125,14 +150,27 @@ class TuiWorker {
     this.busy = true;
   }
 
+  matches(print: string): boolean {
+    return this.fingerprint === print && Date.now() - this.lastUsed < IDLE_LIFETIME_MS;
+  }
+
   usable(print: string): boolean {
-    return !this.busy && !this.broken && this.session.isAlive() && this.fingerprint === print && Date.now() - this.lastUsed < IDLE_LIFETIME_MS;
+    return !this.busy && !this.broken && this.session.isAlive() && this.matches(print);
+  }
+
+  lastClearFailure(): Error | undefined {
+    return this.clearFailure;
+  }
+
+  async finishClear(signal?: AbortSignal): Promise<boolean> {
+    await waitWithSignal(this.pendingClear, signal);
+    return !this.broken && this.session.isAlive();
   }
 
   async run(input: RunClaudeInput): Promise<RunClaudeOutput> {
     input.signal?.throwIfAborted();
-    await this.pendingClear;
-    input.signal?.throwIfAborted();
+    await waitWithSignal(this.pendingClear, input.signal);
+    if (this.clearFailure) throw this.clearFailure;
     if (this.broken) throw new Error("Claude Code's interactive mode did not come back from /clear");
     const deliver = (event: AnthropicStreamEvent) => input.onEvent?.(event);
     const pinned = { userPrefix: input.initialUserPrefix, systemMessages: input.initialSystemMessages };
@@ -150,8 +188,6 @@ class TuiWorker {
       input.signal?.removeEventListener("abort", abort);
       this.relay.finishTurn();
       this.lastUsed = Date.now();
-      // 次のターンまでに TUI 側の履歴を空にしておく（Pi がツールを実行している間に済ませる）
-      this.pendingClear = this.session.clear(CLEAR_TIMEOUT_MS).catch(() => void (this.broken = true));
     }
   }
 
@@ -211,26 +247,46 @@ function makeRoom(): { room: boolean; evicted: TuiWorker[] } {
   return { room: workers.size < MAX_CACHED, evicted };
 }
 
-async function acquire(input: RunClaudeInput, env: Record<string, string>): Promise<{ worker: TuiWorker; retained: boolean }> {
+async function acquire(
+  input: RunClaudeInput,
+  env: Record<string, string>,
+): Promise<{ worker: TuiWorker; retained: boolean; clearFailure?: Error }> {
   const print = fingerprint(input, env);
+  let clearFailure: Error | undefined;
   const cached = input.sessionId ? workers.get(input.sessionId) : undefined;
-  if (cached?.usable(print)) {
-    cached.reserve();
-    return { worker: cached, retained: true };
-  }
   if (cached && !cached.busy) {
-    workers.delete(input.sessionId!);
+    if (cached.usable(print)) {
+      cached.reserve();
+      try {
+        if (await cached.finishClear(input.signal)) return { worker: cached, retained: true };
+      } catch (error) {
+        if (workers.get(input.sessionId!) === cached) workers.delete(input.sessionId!);
+        await cached.close();
+        throw error;
+      }
+    }
+    if (cached.matches(print)) clearFailure = cached.lastClearFailure();
+    if (workers.get(input.sessionId!) === cached) workers.delete(input.sessionId!);
     await cached.close();
   }
-  const worker = await TuiWorker.create(input, env, print);
+  let worker: TuiWorker;
+  try {
+    worker = await TuiWorker.create(input, env, print);
+  } catch (error) {
+    if (clearFailure && !input.signal?.aborted && !(error instanceof Error && error.name === "AbortError")) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`${detail} (previous worker /clear failed: ${clearFailure.message})`, { cause: error });
+    }
+    throw error;
+  }
   worker.reserve();
   // 並行したリクエストや Pi のセッション ID が無いリクエストは、使い捨てのプロセスで受ける
-  if (!input.sessionId || workers.has(input.sessionId)) return { worker, retained: false };
+  if (!input.sessionId || workers.has(input.sessionId)) return { worker, retained: false, clearFailure };
   // 空きの判定と登録は create の後に await を挟まず行う。前に行うと、起動を待つ間に並行した acquire が同じ空きを数える
   const { room, evicted } = makeRoom();
   if (room) workers.set(input.sessionId, worker);
   await Promise.all(evicted.map((old) => old.close().catch(() => undefined)));
-  return { worker, retained: room };
+  return { worker, retained: room, clearFailure };
 }
 
 export function runTuiRequest(input: RunClaudeInput): Promise<RunClaudeOutput> {
@@ -240,9 +296,10 @@ export function runTuiRequest(input: RunClaudeInput): Promise<RunClaudeOutput> {
 async function runTrackedRequest(input: RunClaudeInput): Promise<RunClaudeOutput> {
   input.signal?.throwIfAborted();
   const env = processEnvironment(input.env, input.extraBody);
-  const { worker, retained } = await acquire(input, env);
+  const { worker, retained, clearFailure } = await acquire(input, env);
   try {
     const output = await worker.run(input);
+    if (clearFailure) output.relay.clearError = clearFailure.message;
     if (retained) worker.release(input.sessionId!);
     else await worker.close();
     return output;

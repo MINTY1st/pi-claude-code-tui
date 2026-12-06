@@ -8,10 +8,13 @@ const TRUST_YES = /❯\s*Yes,\s*I trust/g;
 // 「for done 12:12 AM」としか残らないことがあるため、done の時刻でも終了の行とみなす
 const TURN_DONE = /✻ [^❯✻\r\n]*? for (?:(?:\d+h(?: \d+m)?(?: \d+s)?|\d+m(?: \d+s)?|\d+s)(?=\s|$)|[^❯✻\r\n]*?done \d{1,2}:\d{2})/g;
 const BUSY_MARK = "esc to interrupt";
+const IDLE_MARK = "? for shortcuts";
 // 入力欄の ❯ の後ろは NBSP で描かれる（tmux は画面に描くとき普通の空白に変えるため、tmux 越しでは見えない）
 const PROMPT = /❯[ \u00a0]/;
 // lastMatchIndex は matchAll を使うため g フラグ付きの正規表現が要る。PROMPT（g なし）は .test 用に残す
 const PROMPT_ALL = /❯[ \u00a0]/g;
+// /clear 入力中の候補欄（「❯ /clear …」）や履歴の吹き出しは空の入力欄ではないため、スラッシュで始まる行は除く
+const CLEAR_PROMPT = /❯[ \u00a0](?!\s*\/)/g;
 
 export type ScreenState = "starting" | "trust-no" | "trust-yes" | "sign-in" | "busy" | "prompt";
 
@@ -74,6 +77,14 @@ export function turnFinished(plain: string): boolean {
 export function promptAfterBusy(plain: string): boolean {
   const prompt = lastMatchIndex(PROMPT_ALL, plain);
   return prompt >= 0 && prompt > plain.lastIndexOf(BUSY_MARK);
+}
+
+// Claude Code 2.1.337 以降の差分描画では、/clear 実行前から入力欄の左端に ❯ があるため ❯ が再送されず、
+// 代わりに入力中だけ消えていた下のヒント行「? for shortcuts」が描き直される。両方を受け付ける
+export function clearFinished(plain: string): boolean {
+  if (plain.includes("trust this folder") || plain.includes("Select login method")) return false;
+  const readyAt = Math.max(lastMatchIndex(CLEAR_PROMPT, plain), plain.lastIndexOf(IDLE_MARK));
+  return readyAt >= 0 && readyAt > plain.lastIndexOf(BUSY_MARK);
 }
 
 export function bracketedPaste(text: string): string {

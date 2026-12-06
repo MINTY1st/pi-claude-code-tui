@@ -123,6 +123,20 @@ test("clear で /clear を送り、入力待ちに戻るまで待つ", async () 
   });
 });
 
+test("clear は ❯ を再送せず ? for shortcuts だけを描き直す差分描画でも完了する", async () => {
+  await withSession({ env: { ...process.env, FAKE_SCREEN: "prompt", FAKE_CLEAR_MODE: "diff" } }, async (session) => {
+    await session.ready();
+    await session.clear(3_000);
+  });
+});
+
+test("反例: /clear のあと入力欄もヒント行も戻らなければ時間切れにし、画面の末尾を残す", async () => {
+  await withSession({ env: { ...process.env, FAKE_SCREEN: "prompt", FAKE_CLEAR_MODE: "hang" } }, async (session) => {
+    await session.ready();
+    await assert.rejects(session.clear(300), /did not come back from \/clear within 300ms:.*\/clear/);
+  });
+});
+
 test("Python が無い環境でも未処理の例外にせず、ready のエラーとして返して close できる", () => {
   const modulePath = new URL("../src/tui/pty-session.ts", import.meta.url).href;
   const script = `

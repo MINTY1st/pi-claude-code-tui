@@ -129,6 +129,13 @@ test("node-pty 経由でも、clear で /clear を送って入力待ちに戻る
   });
 });
 
+test("node-pty 経由でも、❯ を再送しない 2.1.337 の差分描画で clear が完了する", async () => {
+  await withNodePtySession({ env: { ...process.env, FAKE_SCREEN: "prompt", FAKE_CLEAR_MODE: "diff" } }, async (session) => {
+    await session.ready();
+    await session.clear(10_000);
+  });
+});
+
 test("node-pty 経由の close で子プロセスを終わらせる", async () => {
   await withNodePtySession({}, async (session) => {
     await session.ready();
