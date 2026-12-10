@@ -116,6 +116,7 @@ test("waitIdle の無応答の打ち切りは timed out で始まり、Pi が再
 });
 
 test("clear で /clear を送り、入力待ちに戻るまで待つ", async () => {
+  // T047
   await withSession({}, async (session, root) => {
     await session.ready();
     await session.clear(3_000);
@@ -124,6 +125,7 @@ test("clear で /clear を送り、入力待ちに戻るまで待つ", async () 
 });
 
 test("clear は ❯ を再送せず ? for shortcuts だけを描き直す差分描画でも完了する", async () => {
+  // T047
   await withSession({ env: { ...process.env, FAKE_SCREEN: "prompt", FAKE_CLEAR_MODE: "diff" } }, async (session) => {
     await session.ready();
     await session.clear(3_000);
@@ -131,9 +133,24 @@ test("clear は ❯ を再送せず ? for shortcuts だけを描き直す差分�
 });
 
 test("反例: /clear のあと入力欄もヒント行も戻らなければ時間切れにし、画面の末尾を残す", async () => {
+  // T047
   await withSession({ env: { ...process.env, FAKE_SCREEN: "prompt", FAKE_CLEAR_MODE: "hang" } }, async (session) => {
     await session.ready();
     await assert.rejects(session.clear(300), /did not come back from \/clear within 300ms:.*\/clear/);
+  });
+});
+
+test("T045 clear は statusLine ありの「← for agents」だけを描き直す差分描画でも完了する", async () => {
+  await withSession({ env: { ...process.env, FAKE_SCREEN: "prompt", FAKE_CLEAR_MODE: "status-line" } }, async (session) => {
+    await session.ready();
+    await session.clear(3_000);
+  });
+});
+
+test("T046 clear は文字を1つも描かない statusLine ありの差分描画でも完了する", async () => {
+  await withSession({ env: { ...process.env, FAKE_SCREEN: "prompt", FAKE_CLEAR_MODE: "status-line-bare" } }, async (session) => {
+    await session.ready();
+    await session.clear(3_000);
   });
 });
 

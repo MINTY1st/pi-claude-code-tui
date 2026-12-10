@@ -5,7 +5,9 @@
 // FAKE_PROMPT_WHILE_BUSY=1（応答中の表示の後ろに入力欄を描く。差分描画でヒント行が描き直されない画面をまねる）
 // FAKE_SETTINGS_LOG（起動時に --settings の CLAUDE_CODE_EXTRA_BODY を1行ずつ書き出すファイル）、
 // FAKE_SETTINGS_DOC_LOG（起動時に読んだ --settings のファイル全体を JSON で1行ずつ書き出すファイル）、
-// FAKE_DROP_BODY_KEYS（CLAUDE_CODE_EXTRA_BODY を混ぜた後に本文から消すキー。カンマ区切り）
+// FAKE_DROP_BODY_KEYS（CLAUDE_CODE_EXTRA_BODY を混ぜた後に本文から消すキー。カンマ区切り）、
+// FAKE_CLEAR_MODE=prompt|hang|diff|status-line|status-line-bare（/clear のあとの描画。status-line の 2 つは
+// statusLine を設定した Claude Code 2.1.337 の実機の差分）
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 
 if (process.argv[2] === "auth") {
@@ -53,6 +55,11 @@ async function requestUpstream(pasted) {
 const PROMPT = "\r\n────\r\n❯\u00a0\x1b[7m \x1b[27m\r\n────\r\n";
 // Claude Code 2.1.337 の差分描画。入力欄の ❯ は描き直さず、/clear の消去とヒント行「? for shortcuts」だけを送る
 const DIFF_CLEAR = "\x1b[H\r\x1b[8B\x1b[K\r\x1b[2C\x1b[37B\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\r\x1b[18C\x1b[2B\x1b[38;5;246m · ? for shortcuts · ← for agents\x1b[39m\x1b[50;1H\x1b[48;3H";
+// statusLine を設定した Claude Code 2.1.337 の差分描画。ヒント行は「← for agents」だけを描き直す
+const STATUS_LINE_CLEAR = "\x1b[H\r\x1b[8B\x1b[K\r\x1b[2B\x1b[K\r\x1b[2B\x1b[K\r\x1b[2C\x1b[32B\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\r\x1b[18C\x1b[3B\x1b[38;5;246m · ← for agents\x1b[39m\x1b[50;1H\x1b[47;3H";
+// 同じ状況で「← for agents」が消えたあとの差分描画。文字は1つも描かれない
+const STATUS_LINE_BARE_CLEAR = "\x1b[H\r\x1b[1C\x1b[6B\x1b[48;5;237m \x1b[38;5;231m/clear\x1b[39m  \r\x1b[2B\x1b[49m\x1b[K\r\x1b[2B\x1b[K\r\x1b[2C\x1b[34B\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\x1b[50;1H\x1b[47;3H";
+const CLEAR_DIFFS = { diff: DIFF_CLEAR, "status-line": STATUS_LINE_CLEAR, "status-line-bare": STATUS_LINE_BARE_CLEAR };
 const log = (text) => process.env.FAKE_LOG && appendFileSync(process.env.FAKE_LOG, JSON.stringify(text) + "\n");
 let screen = process.env.FAKE_SCREEN ?? "prompt";
 let trustChoice = "No";
@@ -101,8 +108,8 @@ process.stdin.on("data", (chunk) => {
       process.stdout.write("\x1b[H\r\x1b[1C\x1b[6B /clear \r");
       return;
     }
-    if (command && clearMode === "diff") {
-      setTimeout(() => process.stdout.write(DIFF_CLEAR), 30);
+    if (command && CLEAR_DIFFS[clearMode]) {
+      setTimeout(() => process.stdout.write(CLEAR_DIFFS[clearMode]), 30);
       return;
     }
     process.stdout.write("✻ Thinking… (esc to interrupt)\r\n");

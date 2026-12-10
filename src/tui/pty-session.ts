@@ -139,7 +139,7 @@ export class TuiSession {
     await sleep(SLASH_MENU_MS);
     this.raw = "";
     this.write("\r");
-    await this.poll(timeoutMs, () => "Claude Code did not come back from /clear", () => clearFinished(plainScreen(this.raw)));
+    await this.poll(timeoutMs, () => "Claude Code did not come back from /clear", () => clearFinished(plainScreen(this.raw), this.raw));
   }
 
   async close(): Promise<void> {
