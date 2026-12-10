@@ -156,6 +156,29 @@ test("反例: claudeSettingsJson は渡された extraBody を書き換えない
   assert.deepEqual(extraBody, before);
 });
 
+test("T001 statusLine を渡さない claudeSettingsJson は、statusLine のキーを持たない既定の文字列を返す", () => {
+  const extraBody = { tools: [], thinking: { type: "disabled" } };
+  const expected = JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extraBody) }, showThinkingSummaries: true });
+  assert.equal(claudeSettingsJson(extraBody), expected);
+  assert.equal(claudeSettingsJson(extraBody, undefined), expected);
+});
+
+test("T002 claudeSettingsJson は statusLine を env・showThinkingSummaries の後ろに書く", () => {
+  const extraBody = { tools: [] };
+  const statusLine = { type: "command" as const, command: "node sl.mjs", padding: 0 };
+  assert.equal(
+    claudeSettingsJson(extraBody, statusLine),
+    JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extraBody) }, showThinkingSummaries: true, statusLine }),
+  );
+});
+
+test("T003 反例: claudeSettingsJson は渡された statusLine を書き換えない", () => {
+  const statusLine = { type: "command" as const, command: "node sl.mjs", refreshInterval: 2 };
+  const before = structuredClone(statusLine);
+  claudeSettingsJson({ tools: [] }, statusLine);
+  assert.deepEqual(statusLine, before);
+});
+
 test("runs a request through a stream-json Claude executable", async () => {
   const root = await mkdtemp(join(tmpdir(), "pi-claude-code-test-"));
   const workingRoot = await realpath(root);
