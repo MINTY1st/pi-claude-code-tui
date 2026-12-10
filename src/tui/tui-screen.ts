@@ -8,7 +8,12 @@ const TRUST_YES = /❯\s*Yes,\s*I trust/g;
 // 「for done 12:12 AM」としか残らないことがあるため、done の時刻でも終了の行とみなす
 const TURN_DONE = /✻ [^❯✻\r\n]*? for (?:(?:\d+h(?: \d+m)?(?: \d+s)?|\d+m(?: \d+s)?|\d+s)(?=\s|$)|[^❯✻\r\n]*?done \d{1,2}:\d{2})/g;
 const BUSY_MARK = "esc to interrupt";
-const IDLE_MARK = "? for shortcuts";
+// statusLine を設定した Claude Code 2.1.337 は、ヒント行に「? for shortcuts」を出さず「← for agents」だけを描き直す。
+// 応答中のヒント行「esc to interrupt · ← for agents」の一部であるものは、入力待ちの合図にしない
+const IDLE_HINT = /\? for shortcuts|(?<!esc to interrupt · )← for agents/g;
+// 入力欄が空になったときの描画（反転表示のカーソル1セルの直後に行末まで消去）。「← for agents」はターンの終わりから
+// 数秒で消え、そのあとの /clear ではヒント行に文字が描かれないため、文字に頼らないこの列でも判定する
+const EMPTY_INPUT = /\x1b\[7m \x1b\[27m\x1b\[K/g;
 // 入力欄の ❯ の後ろは NBSP で描かれる（tmux は画面に描くとき普通の空白に変えるため、tmux 越しでは見えない）
 const PROMPT = /❯[ \u00a0]/;
 // lastMatchIndex は matchAll を使うため g フラグ付きの正規表現が要る。PROMPT（g なし）は .test 用に残す
@@ -80,11 +85,15 @@ export function promptAfterBusy(plain: string): boolean {
 }
 
 // Claude Code 2.1.337 以降の差分描画では、/clear 実行前から入力欄の左端に ❯ があるため ❯ が再送されず、
-// 代わりに入力中だけ消えていた下のヒント行「? for shortcuts」が描き直される。両方を受け付ける
-export function clearFinished(plain: string): boolean {
+// 代わりに入力中だけ消えていた下のヒント行が描き直される。ヒント行の文言は statusLine の有無で変わり、
+// 何も描かれないこともあるため、生の出力（raw）にある空の入力欄の描き直しも受け付ける。
+// plain と raw の添字は別の文字列のものなので互いに比べず、それぞれの中で応答中の表示より後ろかを確かめる
+export function clearFinished(plain: string, raw = ""): boolean {
   if (plain.includes("trust this folder") || plain.includes("Select login method")) return false;
-  const readyAt = Math.max(lastMatchIndex(CLEAR_PROMPT, plain), plain.lastIndexOf(IDLE_MARK));
-  return readyAt >= 0 && readyAt > plain.lastIndexOf(BUSY_MARK);
+  const readyAt = Math.max(lastMatchIndex(CLEAR_PROMPT, plain), lastMatchIndex(IDLE_HINT, plain));
+  if (readyAt >= 0 && readyAt > plain.lastIndexOf(BUSY_MARK)) return true;
+  const emptyAt = lastMatchIndex(EMPTY_INPUT, raw);
+  return emptyAt >= 0 && emptyAt > raw.lastIndexOf(BUSY_MARK);
 }
 
 export function bracketedPaste(text: string): string {

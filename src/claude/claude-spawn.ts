@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { envFlagEnabled } from "../shared/env.ts";
+import type { ClaudeStatusLine } from "./status-line.ts";
 
 export function withConfigDirectory(env: Record<string, string | undefined>): Record<string, string> {
   const output: Record<string, string> = {};
@@ -74,8 +75,8 @@ function conflictingEnvironment(env: Record<string, string>): string[] {
 
 // Claude Code 2.1.317 sends the redact-thinking-2026-02-12 beta unless showThinkingSummaries is true, and that beta
 // strips the thinking text even when CLAUDE_CODE_EXTRA_BODY asks for display: "summarized".
-export function claudeSettingsJson(extraBody: Record<string, unknown>): string {
-  return JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extraBody) }, showThinkingSummaries: true });
+export function claudeSettingsJson(extraBody: Record<string, unknown>, statusLine?: ClaudeStatusLine): string {
+  return JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extraBody) }, showThinkingSummaries: true, statusLine });
 }
 
 export function processEnvironment(

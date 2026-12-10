@@ -2,7 +2,7 @@
 // ローカルの模擬 SSE サーバーだけを上流にして外部 API 通信ゼロで複数ターン + /clear の再利用を検証する
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -19,7 +19,8 @@ interface LoopbackUpstream {
   close: () => Promise<void>;
 }
 
-async function startLoopbackUpstream(): Promise<LoopbackUpstream> {
+/** extraHeaders は応答ごとに足すヘッダー。既存の呼び出し（引数なし）では何も足さない */
+async function startLoopbackUpstream(extraHeaders: () => Record<string, string> = () => ({})): Promise<LoopbackUpstream> {
   const bodies: Array<Record<string, unknown>> = [];
   let nextContent: NativeContentBlock | undefined;
   let seq = 0;
@@ -56,7 +57,7 @@ async function startLoopbackUpstream(): Promise<LoopbackUpstream> {
       { type: "message_delta", delta: { stop_reason: stopReason, stop_sequence: null }, usage: { output_tokens: 4 } },
       { type: "message_stop" },
     ];
-    response.writeHead(200, { "content-type": "text/event-stream", "request-id": `req_loopback_${seq}` });
+    response.writeHead(200, { "content-type": "text/event-stream", "request-id": `req_loopback_${seq}`, ...extraHeaders() });
     response.end(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -95,6 +96,7 @@ function descendantSettingsPaths(): string[] {
 }
 
 test("実機の claude とローカル模擬 SSE で、外部 API 通信なしに /clear を挟む連続3ターンと tool_use 往復が同じプロセスで通る", async (context) => {
+  // T052
   const status = await getClaudeStatus();
   if (!status.available || !status.loggedIn) {
     context.skip("claude is not installed or not logged in");
@@ -194,5 +196,101 @@ test("実機の claude とローカル模擬 SSE で、外部 API 通信なし�
     await closeTuiProcesses();
     await upstream.close();
     await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+// Claude Code は上流の応答ヘッダーから statusLine の標準入力の rate_limits を作る（2.1.337 の実測）
+function rateLimitHeaders(): Record<string, string> {
+  const now = Math.floor(Date.now() / 1_000);
+  return {
+    "anthropic-ratelimit-unified-status": "allowed",
+    "anthropic-ratelimit-unified-representative-claim": "five_hour",
+    "anthropic-ratelimit-unified-reset": String(now + 3_600),
+    "anthropic-ratelimit-unified-5h-status": "allowed",
+    "anthropic-ratelimit-unified-5h-utilization": "0.11",
+    "anthropic-ratelimit-unified-5h-reset": String(now + 3_600),
+    "anthropic-ratelimit-unified-7d-status": "allowed",
+    "anthropic-ratelimit-unified-7d-utilization": "0.34",
+    "anthropic-ratelimit-unified-7d-reset": String(now + 86_400),
+  };
+}
+
+// 標準入力の JSON を1行にして追記し、何も出力しない statusLine のスクリプト（出力は画面判定を壊しうる）
+const STATUS_LINE_SCRIPT = `import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync(process.argv[2], readFileSync(0, "utf8").replace(/\\r?\\n/g, " ") + "\\n");
+`;
+
+const fiveHourUsage = (input: Record<string, unknown>) =>
+  (input.rate_limits as { five_hour?: { used_percentage?: unknown } } | undefined)?.five_hour?.used_percentage;
+
+async function readStatusLineInputs(path: string): Promise<Array<Record<string, unknown>>> {
+  const text = await readFile(path, "utf8").catch(() => "");
+  return text.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+/** statusLine の呼び出しはターンの終わりから最大で約1秒遅れるため、rate_limits が届くまで 5 秒まで読み直す */
+async function statusLineInputs(path: string): Promise<Array<Record<string, unknown>>> {
+  for (const deadline = Date.now() + 5_000; Date.now() < deadline; await new Promise((resolve) => setTimeout(resolve, 100))) {
+    const inputs = await readStatusLineInputs(path);
+    if (inputs.some((input) => typeof fiveHourUsage(input) === "number")) return inputs;
+  }
+  return readStatusLineInputs(path);
+}
+
+/** statusLine のコマンドを指定した 1 ターン。返す前に、そのターンの claude の --settings のパスを記録する */
+async function statusLineTurn(upstream: LoopbackUpstream, cwd: string, frames: NativeFrame[], command: string) {
+  const output = await runTuiRequest({
+    model: "claude-haiku-4-5-20251001",
+    cwd,
+    frames: structuredClone(frames),
+    systemPrompt: "loopback system prompt",
+    manifest: [],
+    extraBody: {},
+    upstreamUrl: upstream.url,
+    sessionId: "real-loopback-status-line",
+    timeoutMs: 20_000,
+    env: { PI_CLAUDE_CODE_TUI_TRUST: "1", PI_CLAUDE_CODE_STATUS_LINE_COMMAND: command },
+  });
+  return { output, settingsPaths: descendantSettingsPaths() };
+}
+
+test("T050 T051 実機の claude で statusLine を設定しても、/clear を挟む連続3ターンが同じプロセスで通り、スクリプトに rate_limits が届く", async (context) => {
+  const status = await getClaudeStatus();
+  if (!status.available || !status.loggedIn) {
+    context.skip("claude is not installed or not logged in");
+    return;
+  }
+  const upstream = await startLoopbackUpstream(rateLimitHeaders);
+  const cwd = await mkdtemp(join(tmpdir(), "real-claude-loopback-"));
+  const scriptDirectory = await mkdtemp(join(tmpdir(), "real-claude-status-line-"));
+  const script = join(scriptDirectory, "status-line.mjs");
+  const received = join(scriptDirectory, "received.jsonl");
+  try {
+    await writeFile(script, STATUS_LINE_SCRIPT, "utf8");
+    const command = `"${process.execPath}" "${script}" "${received}"`;
+    const frames: NativeFrame[] = [];
+    const settingsPerTurn: string[][] = [];
+    for (const prompt of ["turn-1", "turn-2", "turn-3"]) {
+      frames.push({ type: "user", message: { role: "user", content: [{ type: "text", text: prompt }] } });
+      const { output, settingsPaths } = await statusLineTurn(upstream, cwd, frames, command);
+      assert.equal(output.relay.clearError, undefined, `${prompt} should reuse worker without /clear timeout`);
+      assert.equal(output.relay.upstreamRequests, 1);
+      frames.push({ type: "assistant", message: { role: "assistant", content: output.message.content } });
+      settingsPerTurn.push(settingsPaths);
+    }
+    if (process.platform !== "win32") {
+      assert.equal(settingsPerTurn[0]!.length, 1);
+      assert.deepEqual(settingsPerTurn.slice(1), [settingsPerTurn[0], settingsPerTurn[0]], "all turns must reuse the same claude process");
+    }
+    const inputs = await statusLineInputs(received);
+    assert.ok(inputs.length >= 1, "the status line command must run at least once");
+    for (const input of inputs) assert.equal(typeof input.session_id, "string");
+    const fiveHour = inputs.map(fiveHourUsage);
+    assert.ok(fiveHour.some((value) => typeof value === "number"), `rate_limits.five_hour.used_percentage: ${JSON.stringify(fiveHour)}`);
+  } finally {
+    await closeTuiProcesses();
+    await upstream.close();
+    await rm(cwd, { recursive: true, force: true });
+    await rm(scriptDirectory, { recursive: true, force: true });
   }
 });

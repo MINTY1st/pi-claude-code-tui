@@ -1,10 +1,17 @@
 import { createProvider, type AuthContext, type ProviderEnv } from "@earendil-works/pi-ai";
 import { discoverClaudeModels } from "./claude/claude-models.ts";
 import { getClaudeStatus, LOGIN_HINT } from "./claude/claude-executable.ts";
+import { STATUS_LINE_COMMAND_ENV, STATUS_LINE_INHERIT_ENV } from "./claude/status-line.ts";
 import { API_ID, CLAUDE_CODE_MODELS, modelFromDiscovery, PROVIDER_ID } from "./shared/model-catalog.ts";
 import { streamClaudeCode } from "./stream.ts";
 
-const PROVIDER_ENV_NAMES = ["PI_CLAUDE_CODE_COMMAND", "PI_CLAUDE_CODE_CONFIG_DIR", "CLAUDE_CONFIG_DIR"] as const;
+const PROVIDER_ENV_NAMES = [
+  "PI_CLAUDE_CODE_COMMAND",
+  "PI_CLAUDE_CODE_CONFIG_DIR",
+  "CLAUDE_CONFIG_DIR",
+  STATUS_LINE_COMMAND_ENV,
+  STATUS_LINE_INHERIT_ENV,
+] as const;
 
 async function providerEnvironment(context: AuthContext): Promise<ProviderEnv | undefined> {
   const env: ProviderEnv = {};

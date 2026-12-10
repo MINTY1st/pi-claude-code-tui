@@ -7,6 +7,7 @@ import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import { guardUsageCredits } from "../shared/billing.ts";
 import { claudeSettingsJson, processEnvironment } from "../claude/claude-spawn.ts";
 import { readyClaudeCommand } from "../claude/claude-executable.ts";
+import { resolveStatusLine, type ClaudeStatusLine } from "../claude/status-line.ts";
 import type { RunClaudeInput, RunClaudeOutput } from "../request/run-types.ts";
 import { envFlagEnabled } from "../shared/env.ts";
 import type { AnthropicStreamEvent, NativeMessage, NativeResult } from "../shared/native-types.ts";
@@ -57,9 +58,9 @@ export function tuiEnvironment(env: Record<string, string | undefined>): Record<
   return output;
 }
 
-function fingerprint(input: RunClaudeInput, env: Record<string, string>): string {
+function fingerprint(input: RunClaudeInput, env: Record<string, string>, statusLine?: ClaudeStatusLine): string {
   const launch = launchIdentity(input.extraBody);
-  const material = { cwd: resolve(input.cwd ?? process.cwd()), env, extraBody: launch.body, turnBodyKeys: launch.turnKeys, manifest: input.manifest, model: input.model, systemPrompt: input.systemPrompt, timeoutMs: input.timeoutMs, upstreamUrl: input.upstreamUrl };
+  const material = { cwd: resolve(input.cwd ?? process.cwd()), env, extraBody: launch.body, turnBodyKeys: launch.turnKeys, manifest: input.manifest, model: input.model, systemPrompt: input.systemPrompt, timeoutMs: input.timeoutMs, upstreamUrl: input.upstreamUrl, statusLine };
   return createHash("sha256").update(JSON.stringify(material)).digest("hex");
 }
 
@@ -97,7 +98,7 @@ class TuiWorker {
 
   private constructor(readonly fingerprint: string, private readonly root: string, private readonly relay: TurnRelay, private readonly session: TuiSession) {}
 
-  static async create(input: RunClaudeInput, env: Record<string, string>, print: string): Promise<TuiWorker> {
+  static async create(input: RunClaudeInput, env: Record<string, string>, print: string, statusLine?: ClaudeStatusLine): Promise<TuiWorker> {
     const command = await readyClaudeCommand({ ...process.env, ...input.env }, input.signal);
     const root = await mkdtemp(join(tmpdir(), "pi-claude-code-tui-"));
     const relay = new TurnRelay(input.upstreamUrl ?? "https://api.anthropic.com");
@@ -108,7 +109,7 @@ class TuiWorker {
       // effort-2025-11-24 を足すため。以降のターンの値は relay が本文に書き直す（turn-body.ts）
       await Promise.all([
         writeFile(paths.tools, JSON.stringify(input.manifest), "utf8"),
-        writeFile(paths.settings, claudeSettingsJson(input.extraBody), "utf8"),
+        writeFile(paths.settings, claudeSettingsJson(input.extraBody, statusLine), "utf8"),
       ]);
       const mcpConfig = JSON.stringify({ mcpServers: { pi: { command: process.execPath, args: [INERT_MCP_PATH, paths.tools, paths.listed] } } });
       session = TuiSession.start({
@@ -250,8 +251,9 @@ function makeRoom(): { room: boolean; evicted: TuiWorker[] } {
 async function acquire(
   input: RunClaudeInput,
   env: Record<string, string>,
+  statusLine?: ClaudeStatusLine,
 ): Promise<{ worker: TuiWorker; retained: boolean; clearFailure?: Error }> {
-  const print = fingerprint(input, env);
+  const print = fingerprint(input, env, statusLine);
   let clearFailure: Error | undefined;
   const cached = input.sessionId ? workers.get(input.sessionId) : undefined;
   if (cached && !cached.busy) {
@@ -271,7 +273,7 @@ async function acquire(
   }
   let worker: TuiWorker;
   try {
-    worker = await TuiWorker.create(input, env, print);
+    worker = await TuiWorker.create(input, env, print, statusLine);
   } catch (error) {
     if (clearFailure && !input.signal?.aborted && !(error instanceof Error && error.name === "AbortError")) {
       const detail = error instanceof Error ? error.message : String(error);
@@ -296,7 +298,8 @@ export function runTuiRequest(input: RunClaudeInput): Promise<RunClaudeOutput> {
 async function runTrackedRequest(input: RunClaudeInput): Promise<RunClaudeOutput> {
   input.signal?.throwIfAborted();
   const env = processEnvironment(input.env, input.extraBody);
-  const { worker, retained, clearFailure } = await acquire(input, env);
+  const statusLine = await resolveStatusLine(env);
+  const { worker, retained, clearFailure } = await acquire(input, env, statusLine);
   try {
     const output = await worker.run(input);
     if (clearFailure) output.relay.clearError = clearFailure.message;

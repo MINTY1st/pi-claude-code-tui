@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -154,6 +154,29 @@ test("反例: claudeSettingsJson は渡された extraBody を書き換えない
   const before = structuredClone(extraBody);
   claudeSettingsJson(extraBody);
   assert.deepEqual(extraBody, before);
+});
+
+test("T001 statusLine を渡さない claudeSettingsJson は、statusLine のキーを持たない既定の文字列を返す", () => {
+  const extraBody = { tools: [], thinking: { type: "disabled" } };
+  const expected = JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extraBody) }, showThinkingSummaries: true });
+  assert.equal(claudeSettingsJson(extraBody), expected);
+  assert.equal(claudeSettingsJson(extraBody, undefined), expected);
+});
+
+test("T002 claudeSettingsJson は statusLine を env・showThinkingSummaries の後ろに書く", () => {
+  const extraBody = { tools: [] };
+  const statusLine = { type: "command" as const, command: "node sl.mjs", padding: 0 };
+  assert.equal(
+    claudeSettingsJson(extraBody, statusLine),
+    JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify(extraBody) }, showThinkingSummaries: true, statusLine }),
+  );
+});
+
+test("T003 反例: claudeSettingsJson は渡された statusLine を書き換えない", () => {
+  const statusLine = { type: "command" as const, command: "node sl.mjs", refreshInterval: 2 };
+  const before = structuredClone(statusLine);
+  claudeSettingsJson({ tools: [] }, statusLine);
+  assert.deepEqual(statusLine, before);
 });
 
 test("runs a request through a stream-json Claude executable", async () => {
@@ -408,6 +431,66 @@ for await (const line of input) {
     });
     assert.equal(unknownTool.message.stop_reason, "tool_use");
     assert.deepEqual(unknownTool.message.content.map((block) => block.type === "tool_use" && block.name), ["mcp__pi__echo"]);
+  } finally {
+    await closeClaudeProcesses();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+// -p モードの回帰（T035）に使う最小の偽 claude。--settings のファイル全体を SETTINGS_LOG に1行ずつ書き出す
+const PRINT_MODE_FAKE = `#!/usr/bin/env node
+import readline from "node:readline";
+import {appendFileSync, readFileSync} from "node:fs";
+if (process.argv.includes("auth") && process.argv.includes("status")) {
+  console.log(JSON.stringify({loggedIn: true, authMethod: "claude.ai", subscriptionType: "test"}));
+  process.exit(0);
+}
+const settingsIndex = process.argv.indexOf("--settings");
+if (settingsIndex >= 0) appendFileSync(process.env.SETTINGS_LOG, readFileSync(process.argv[settingsIndex + 1], "utf8") + "\\n");
+const usage = {input_tokens: 3, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0};
+for await (const line of readline.createInterface({input: process.stdin, crlfDelay: Infinity})) {
+  const frame = JSON.parse(line);
+  if (frame.type === "control_request") {
+    console.log(JSON.stringify({type: "control_response", response: {subtype: "success", request_id: frame.request_id, response: {}}}));
+    continue;
+  }
+  if (frame.type !== "user") continue;
+  const message = {id: "m_print", role: "assistant", content: [{type: "text", text: "ok"}], stop_reason: "end_turn", usage};
+  console.log(JSON.stringify({type: "stream_event", event: {type: "message_start", message: {...message, content: []}}}));
+  console.log(JSON.stringify({type: "stream_event", event: {type: "message_stop"}}));
+  console.log(JSON.stringify({type: "assistant", message}));
+  console.log(JSON.stringify({type: "result", subtype: "success", is_error: false, usage}));
+}
+`;
+
+test("T035 回帰: -p モードは statusLine の変数があっても --settings に statusLine を書かない", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pi-claude-code-print-status-line-"));
+  const executable = join(root, "fake-claude.mjs");
+  const configDirectory = join(root, "claude-config");
+  const settingsLog = join(root, "settings.log");
+  try {
+    await writeFile(executable, PRINT_MODE_FAKE, "utf8");
+    await chmod(executable, 0o755);
+    await mkdir(configDirectory);
+    await writeFile(join(configDirectory, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "node inherited.mjs" } }), "utf8");
+    const variants = [
+      { PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node sl.mjs" },
+      { PI_CLAUDE_CODE_CONFIG_DIR: configDirectory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" },
+    ];
+    for (const variant of variants) {
+      await runClaudeRequest({
+        model: "sonnet",
+        cwd: root,
+        frames: [{ type: "user", message: { role: "user", content: [{ type: "text", text: "hello" }] } }],
+        systemPrompt: "system",
+        manifest: [],
+        extraBody: { tools: [] },
+        env: { PI_CLAUDE_CODE_COMMAND: executable, SETTINGS_LOG: settingsLog, ...variant },
+        timeoutMs: 5_000,
+      });
+    }
+    const expected = JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ tools: [] }) }, showThinkingSummaries: true });
+    assert.deepEqual((await readFile(settingsLog, "utf8")).trim().split("\n"), [expected, expected]);
   } finally {
     await closeClaudeProcesses();
     await rm(root, { recursive: true, force: true });

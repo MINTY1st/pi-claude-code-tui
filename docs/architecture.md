@@ -57,7 +57,7 @@ Each folder under `src/` is one layer. Imports only point in the directions belo
 | `shared/` | Types and settings used everywhere | `native-types.ts`, `billing.ts`, `model-catalog.ts`, `env.ts` | `shared/` |
 | `request/` | Converting Pi's conversation into native frames | `transcript.ts`, `tool-config.ts`, `tool-history.ts`, `tool-call-ids.ts`, `thinking-replay.ts`, `cache-breakpoints.ts`, `initial-request.ts`, `run-types.ts` | `shared/`, `request/` |
 | `relay/` | Relay and response checks | `turn-relay.ts`, `relay-failure.ts`, `response-checks.ts`, `rate-limit-headers.ts` | `shared/`, `relay/` |
-| `claude/` | Finding and starting the Claude Code executable | `claude-executable.ts`, `claude-models.ts`, `claude-spawn.ts`, `inert-mcp.mjs` | `shared/`, `claude/` |
+| `claude/` | Finding and starting the Claude Code executable | `claude-executable.ts`, `claude-models.ts`, `claude-spawn.ts`, `status-line.ts`, `inert-mcp.mjs` | `shared/`, `claude/` |
 | `tui/` | Interactive TUI path | `tui-process.ts`, `turn-body.ts`, `tui-transcript.ts`, `tui-screen.ts`, `tui-lifecycle.ts`, `pty-session.ts`, `pty-process.ts`, `pty-helper.py`, `node-pty-process.ts` | `shared/`, `request/`, `relay/`, `claude/`, `tui/` |
 | `print/` | Print-mode path | `claude-print-process.ts`, `claude-print-cache.ts` | `shared/`, `request/`, `relay/`, `claude/`, `print/` |
 
