@@ -55,6 +55,8 @@ pi -ne -e /absolute/path/to/pi-claude-code-tui/src/index.ts \
 | `PI_CLAUDE_CODE_TUI_TRUST` | No automatic approval | `1` approves folder trust automatically. Use only for directories you trust. |
 | `PI_CLAUDE_CODE_COMMAND` | `claude` | Claude Code executable name or path. |
 | `PI_CLAUDE_CODE_CONFIG_DIR` | Unset | Passed to Claude Code as `CLAUDE_CONFIG_DIR`. |
+| `PI_CLAUDE_CODE_STATUS_LINE_COMMAND` | Unset | Shell command that Claude Code runs as its status line in TUI mode. Takes precedence over `PI_CLAUDE_CODE_STATUS_LINE_INHERIT`. |
+| `PI_CLAUDE_CODE_STATUS_LINE_INHERIT` | Off | `1` copies the `statusLine` entry, and nothing else, from your Claude Code user `settings.json`. |
 | `PI_CLAUDE_CODE_ALLOW_USAGE_CREDITS` | Not allowed | `1` accepts responses that use usage credits. |
 
 Claude Code manages authentication. The extension does not read or copy credential files; authenticated request headers pass through a local relay.
@@ -62,6 +64,18 @@ Claude Code manages authentication. The extension does not read or copy credenti
 Pi's request timeout (`retry.provider.timeoutMs`, defaulting to `httpIdleTimeoutMs`, 300 seconds) is an idle timeout: a turn fails only when nothing arrives from upstream for that long. A turn that keeps streaming, such as a long review, can run past it. The screen is not used as a sign of progress, because Claude Code's spinner redraws it every second even when the turn is stuck.
 
 Connection failures, dropped connections and idle timeouts are reported with wording that Pi's automatic retry recognizes (`connection error`, `connection lost`, `timed out`), so Pi retries the turn even though Claude Code's own retries stay disabled (`CLAUDE_CODE_MAX_RETRIES=0`). 4xx responses, billing errors and malformed streams are reported without that wording and are not retried. A tool call outside Pi's current tool list is passed to Pi as is, and Pi answers the model with a "Tool ... not found" tool result instead of failing the turn.
+
+### Status line (opt-in)
+
+By default this extension starts Claude Code without your settings, so a `statusLine` command configured there does not run. Set one of the two variables above to run a status line command in the Claude Code process that this extension drives. Claude Code sends the command a JSON document on stdin, including the five-hour and seven-day plan usage (`rate_limits`), so a script can record them.
+
+- `PI_CLAUDE_CODE_STATUS_LINE_COMMAND` runs the given command. `PI_CLAUDE_CODE_STATUS_LINE_INHERIT=1` reads `statusLine` from `settings.json` in `PI_CLAUDE_CODE_CONFIG_DIR`, `CLAUDE_CONFIG_DIR` or `~/.claude`, in that order. Only `type`, `command`, `padding`, `refreshInterval` and `hideVimModeIndicator` are copied; no other setting is read. Project and managed settings are not consulted.
+- If the file is missing, is not valid JSON, or has no valid `statusLine`, the extension runs without a status line and reports no error.
+- The terminal is never shown, and the extension reads it to detect the end of a turn. Use a command that prints nothing. Output containing `❯`, `esc to interrupt`, `? for shortcuts`, `← for agents` or a line like `✻ Worked for 5s` breaks that detection.
+- Claude Code runs the command once after startup and about once per call, within about a second of the response. Because each call follows `/clear`, `session_id` changes on every call. `rate_limits` appears after the first response. A process that is closed right after its call (a disposable worker, or Pi exiting) may not run the command for that call.
+- Claude Code runs the command only after folder trust is accepted, and only in TUI mode: `claude -p` (`PI_CLAUDE_CODE_TUI=0`) does not run status line commands.
+- Changing either variable, or the inherited `statusLine`, restarts the cached Claude Code process on the next call.
+- Checked with Claude Code 2.1.337 on WSL2. Not tested on Windows.
 
 ## Limitations
 

@@ -9,15 +9,15 @@ This describes how one Pi call runs through the interactive TUI path (`src/tui/t
 3. **Submit** — `continue` is pasted into the TUI. Its only purpose is to make Claude Code send one request.
 4. **Wait for the end of the turn** — `waitIdle` watches the screen (see below).
 5. **Collect the result** — the response captured by the relay is checked and returned to Pi (see [Errors and retries](errors-and-retries.md)).
-6. **Clear** — when the worker is retained, `/clear` is sent in the background so the TUI's own history is empty before the next turn. `clearFinished` accepts either a redrawn empty prompt (`❯`) or the idle footer hint (`? for shortcuts`), because Claude Code 2.1.337's Ink differential renderer keeps the existing `❯` cell and only redraws the cleared input tail and `? for shortcuts`. When the next turn acquires the cached worker, it waits for the pending `/clear`; if `/clear` failed, the broken worker is closed and replaced with a fresh one, and the `/clear` failure message is recorded in `relay.clearError` (or appended if starting the replacement also fails).
+6. **Clear** — when the worker is retained, `/clear` is sent in the background so the TUI's own history is empty before the next turn. `clearFinished` accepts any of four signals drawn after the last busy hint: a redrawn empty prompt (`❯`), the footer hint `? for shortcuts`, the footer hint `← for agents` (not as part of `esc to interrupt · ← for agents`), or, in the raw PTY output, the redraw of an empty input field (`ESC[7m`, a space, `ESC[27m`, `ESC[K`). Claude Code 2.1.337's Ink differential renderer keeps the existing `❯` cell and only redraws the cleared input tail and the footer. With a `statusLine` configured, the footer drops `? for shortcuts` and shows only `← for agents`, which disappears a few seconds after a turn ends; a later `/clear` then redraws no text at all, so the raw empty-input redraw is the signal that remains. When the next turn acquires the cached worker, it waits for the pending `/clear`; if `/clear` failed, the broken worker is closed and replaced with a fresh one, and the `/clear` failure message is recorded in `relay.clearError` (or appended if starting the replacement also fails).
 
 ## Detecting the end of a turn
 
 The screen is read without a terminal emulator: ANSI escapes are removed from the PTY output and the remaining text is matched.
 
-### Primary: the status line
+### Primary: the turn-done line
 
-`turnFinished` succeeds when a status line such as the following is followed by the input prompt (`❯`), with no busy indicator after it:
+`turnFinished` succeeds when a turn-done line such as the following is followed by the input prompt (`❯`), with no busy indicator after it:
 
 - `✻ Worked for 12s` (minutes and hours too)
 - `✻ Crunched for 5m 12s · done 12:12 AM`
@@ -25,7 +25,7 @@ The screen is read without a terminal emulator: ANSI escapes are removed from th
 
 ### Fallback: response complete and prompt idle
 
-Sometimes the status line is never seen even though the prompt is drawn. In that case the turn also ends when both of these hold continuously for 3,000 ms (`promptFallbackMs`):
+Sometimes the turn-done line is never seen even though the prompt is drawn. In that case the turn also ends when both of these hold continuously for 3,000 ms (`promptFallbackMs`):
 
 - the relay has received the complete upstream response (`relay.capture.complete`: HTTP 200, `message_stop`, a `stop_reason`, and no unfinished tool arguments), and
 - the last prompt on screen is drawn after the last `esc to interrupt` hint (`promptAfterBusy`).
@@ -57,6 +57,6 @@ When Pi aborts a call, or the session is cleaned up while a call is running, the
 
 ## Known gaps
 
-- The time pattern in the status line has no end boundary, so `done 12:123` also matches.
-- A spinner message that looks like a status line, combined with a busy hint lost to incremental redraw, could be misread as the end of a turn.
+- The time pattern in the turn-done line has no end boundary, so `done 12:123` also matches.
+- A spinner message that looks like a turn-done line, combined with a busy hint lost to incremental redraw, could be misread as the end of a turn.
 - Claude Code updates may change what the screen looks like.

@@ -16,7 +16,8 @@ A cached worker is reused only if its fingerprint matches the new call. The fing
 
 - working directory, environment, model, Pi's system prompt and tool manifest, `timeoutMs` and upstream URL,
 - the launch body: `tools`, `max_tokens` and `thinking`,
-- which per-turn keys are present (not their values).
+- which per-turn keys are present (not their values),
+- the resolved status line (see README).
 
 Anything else that Claude Code only reads at startup must be part of the fingerprint, because the extra body is passed through `CLAUDE_CODE_EXTRA_BODY` in the launch `settings.json`.
 

@@ -59,8 +59,33 @@ test("Pi ギャラリー向けのキーワード・拡張定義・ホスト依�
 });
 
 test("公開する Markdown 文書をすべて英語で記載する", () => {
+  // T055
   for (const file of ["README.md", "THIRD_PARTY_NOTICES.md"]) {
     const content = readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
     assert.doesNotMatch(content, /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u, file);
   }
+});
+
+const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+const readDocument = (name: string) => readFileSync(new URL(`../docs/${name}`, import.meta.url), "utf8");
+
+test("T053 README の Configuration の表に statusLine の 2 つの変数の行がある", () => {
+  const configuration = readme.slice(readme.indexOf("## Configuration"), readme.indexOf("## Limitations"));
+  for (const name of ["PI_CLAUDE_CODE_STATUS_LINE_COMMAND", "PI_CLAUDE_CODE_STATUS_LINE_INHERIT"]) {
+    assert.ok(configuration.split("\n").some((line) => line.startsWith(`| \`${name}\` |`)), name);
+  }
+});
+
+test("T054 README の Status line (opt-in) の節が -p モード・rate_limits・何も出力しないスクリプトに触れる", () => {
+  const start = readme.indexOf("### Status line (opt-in)");
+  assert.ok(start >= 0);
+  const next = readme.slice(start + 1).search(/\n##/u);
+  const section = next < 0 ? readme.slice(start) : readme.slice(start, start + 1 + next);
+  for (const phrase of ["claude -p", "rate_limits", "prints nothing"]) assert.ok(section.includes(phrase), phrase);
+});
+
+test("T055 docs は status-line.ts・← for agents・指紋の status line を説明する", () => {
+  assert.ok(readDocument("architecture.md").includes("status-line.ts"));
+  assert.ok(readDocument("turn-lifecycle.md").includes("← for agents"));
+  assert.ok(readDocument("worker-reuse.md").includes("status line"));
 });
