@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { sanitizeStatusLine } from "../src/claude/status-line.ts";
+import { resolveStatusLine, sanitizeStatusLine, userSettingsPath } from "../src/claude/status-line.ts";
 
 test("T004 sanitizeStatusLine は type と command だけの statusLine を同じ内容で返す", () => {
   assert.deepEqual(sanitizeStatusLine({ type: "command", command: "node sl.mjs" }), { type: "command", command: "node sl.mjs" });
@@ -62,4 +65,113 @@ test("T012 境界値: refreshInterval は 1 以上の数値、hideVimModeIndicat
   for (const hideVimModeIndicator of ["true", 1]) {
     assert.deepEqual(sanitizeStatusLine({ ...base, hideVimModeIndicator }), base, String(hideVimModeIndicator));
   }
+});
+
+test("T013 userSettingsPath は PI_CLAUDE_CODE_CONFIG_DIR・CLAUDE_CONFIG_DIR・~/.claude の順に settings.json を探す", () => {
+  const both = { PI_CLAUDE_CODE_CONFIG_DIR: "/home/user/pi-claude", CLAUDE_CONFIG_DIR: "/home/user/claude" };
+  assert.equal(userSettingsPath(both), join("/home/user/pi-claude", "settings.json"));
+  assert.equal(userSettingsPath({ CLAUDE_CONFIG_DIR: "/home/user/claude" }), join("/home/user/claude", "settings.json"));
+  assert.equal(userSettingsPath({ PI_CLAUDE_CODE_CONFIG_DIR: "", CLAUDE_CONFIG_DIR: "" }), join(homedir(), ".claude", "settings.json"));
+  assert.equal(userSettingsPath({}), join(homedir(), ".claude", "settings.json"));
+});
+
+const VALID_SETTINGS = { statusLine: { type: "command", command: "node inherited.mjs", padding: 3 }, theme: "dark" };
+
+/** 一時ディレクトリを設定ディレクトリにして本体を走らせる。実際の ~/.claude には触れない */
+async function withConfigDirectory(settings: unknown, body: (directory: string) => Promise<void>): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), "pi-claude-code-status-line-"));
+  try {
+    if (settings !== undefined) {
+      const text = typeof settings === "string" ? settings : JSON.stringify(settings);
+      await writeFile(join(directory, "settings.json"), text, "utf8");
+    }
+    await body(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test("T014 resolveStatusLine は 2 つの変数がどちらも無ければ、有効な settings.json があっても undefined を返す", async () => {
+  assert.equal(await resolveStatusLine({}), undefined);
+  await withConfigDirectory(VALID_SETTINGS, async (directory) => {
+    assert.equal(await resolveStatusLine({ PI_CLAUDE_CODE_CONFIG_DIR: directory }), undefined);
+  });
+});
+
+test("T015 PI_CLAUDE_CODE_STATUS_LINE_COMMAND の値を type と command だけの statusLine にする", async () => {
+  const statusLine = await resolveStatusLine({ PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node sl.mjs --flag" });
+  assert.deepEqual(statusLine, { type: "command", command: "node sl.mjs --flag" });
+});
+
+test("T016 COMMAND と INHERIT の両方があれば、COMMAND の値だけを使いファイルの項目を混ぜない", async () => {
+  await withConfigDirectory(VALID_SETTINGS, async (directory) => {
+    const statusLine = await resolveStatusLine({
+      PI_CLAUDE_CODE_CONFIG_DIR: directory,
+      PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node explicit.mjs",
+      PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1",
+    });
+    assert.deepEqual(statusLine, { type: "command", command: "node explicit.mjs" });
+  });
+});
+
+test("T017 INHERIT=1 だけなら、設定ディレクトリの statusLine の既知の項目だけを返す", async () => {
+  const settings = { ...VALID_SETTINGS, env: { SECRET_LIKE: "do-not-copy" }, hooks: { Stop: [] }, model: "opus" };
+  await withConfigDirectory(settings, async (directory) => {
+    const expected = { type: "command", command: "node inherited.mjs", padding: 3 };
+    const viaPi = await resolveStatusLine({ PI_CLAUDE_CODE_CONFIG_DIR: directory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" });
+    const viaClaude = await resolveStatusLine({ CLAUDE_CONFIG_DIR: directory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" });
+    assert.deepEqual(viaPi, expected);
+    assert.deepEqual(viaClaude, expected);
+  });
+});
+
+test("T018 INHERIT は true でも有効で、0・false・off・no・空文字列では無効になる", async () => {
+  await withConfigDirectory(VALID_SETTINGS, async (directory) => {
+    const inherit = (value: string) => resolveStatusLine({ PI_CLAUDE_CODE_CONFIG_DIR: directory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: value });
+    assert.equal((await inherit("true"))?.command, "node inherited.mjs");
+    for (const value of ["0", "false", "off", "no", ""]) assert.equal(await inherit(value), undefined, value);
+  });
+});
+
+test("T019 反例: INHERIT=1 で設定ディレクトリや settings.json が無い・ディレクトリであるときは undefined で解決する", async () => {
+  await withConfigDirectory(undefined, async (directory) => {
+    const inherit = (configDirectory: string) =>
+      resolveStatusLine({ PI_CLAUDE_CODE_CONFIG_DIR: configDirectory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" });
+    assert.equal(await inherit(join(directory, "missing")), undefined);
+    assert.equal(await inherit(directory), undefined);
+    await mkdir(join(directory, "settings.json"));
+    assert.equal(await inherit(directory), undefined);
+  });
+});
+
+test("T020 反例: INHERIT=1 で settings.json の中身が壊れている・形が合わないときは undefined で解決する", async () => {
+  const documents = ['{ "statusLine": ', "[]", "null", '"text"', JSON.stringify({ theme: "dark" }), JSON.stringify({ statusLine: { type: "command" } })];
+  for (const text of documents) {
+    await withConfigDirectory(text, async (directory) => {
+      const statusLine = await resolveStatusLine({ PI_CLAUDE_CODE_CONFIG_DIR: directory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" });
+      assert.equal(statusLine, undefined, text);
+    });
+  }
+});
+
+test("T021 境界値: 先頭に BOM のある settings.json からも statusLine を引き継ぐ", async () => {
+  await withConfigDirectory(`\uFEFF${JSON.stringify(VALID_SETTINGS)}`, async (directory) => {
+    const statusLine = await resolveStatusLine({ PI_CLAUDE_CODE_CONFIG_DIR: directory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" });
+    assert.deepEqual(statusLine, { type: "command", command: "node inherited.mjs", padding: 3 });
+  });
+});
+
+test("T022 境界値: COMMAND が空文字列・空白だけなら未設定として扱う", async () => {
+  await withConfigDirectory(VALID_SETTINGS, async (directory) => {
+    for (const command of ["", "   "]) {
+      const inherited = await resolveStatusLine({
+        PI_CLAUDE_CODE_CONFIG_DIR: directory,
+        PI_CLAUDE_CODE_STATUS_LINE_COMMAND: command,
+        PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1",
+      });
+      assert.equal(inherited?.command, "node inherited.mjs", JSON.stringify(command));
+      const alone = await resolveStatusLine({ PI_CLAUDE_CODE_CONFIG_DIR: directory, PI_CLAUDE_CODE_STATUS_LINE_COMMAND: command });
+      assert.equal(alone, undefined, JSON.stringify(command));
+    }
+  });
 });
