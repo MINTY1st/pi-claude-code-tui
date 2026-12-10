@@ -4,6 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { resolveStatusLine, sanitizeStatusLine, userSettingsPath } from "../src/claude/status-line.ts";
+import { createClaudeCodeProvider } from "../src/provider.ts";
 
 test("T004 sanitizeStatusLine は type と command だけの statusLine を同じ内容で返す", () => {
   assert.deepEqual(sanitizeStatusLine({ type: "command", command: "node sl.mjs" }), { type: "command", command: "node sl.mjs" });
@@ -174,4 +175,24 @@ test("T022 境界値: COMMAND が空文字列・空白だけなら未設定と�
       assert.equal(alone, undefined, JSON.stringify(command));
     }
   });
+});
+
+/** Pi の provider 単位の設定を values で返す AuthContext で resolve を呼ぶ */
+async function resolvedProviderEnvironment(values: Record<string, string | undefined>) {
+  const resolved = await createClaudeCodeProvider().auth.apiKey!.resolve!({
+    ctx: { env: async (name: string) => values[name], fileExists: async () => false },
+    signal: new AbortController().signal,
+  } as never);
+  return (resolved as { env?: Record<string, string> } | undefined)?.env;
+}
+
+test("T033 provider の resolve は Pi の設定にある statusLine の 2 つの変数を env に含める", async () => {
+  const values = { PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node sl.mjs", PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" };
+  assert.deepEqual(await resolvedProviderEnvironment(values), values);
+});
+
+test("T034 反例: statusLine の 2 つの変数が undefined なら env にキーを作らず、どの変数も無ければ env は undefined", async () => {
+  assert.equal(await resolvedProviderEnvironment({}), undefined);
+  const command = { PI_CLAUDE_CODE_COMMAND: "/usr/local/bin/claude" };
+  assert.deepEqual(await resolvedProviderEnvironment(command), command);
 });
