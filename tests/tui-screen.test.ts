@@ -129,6 +129,7 @@ const CLEAR_DIFF_INITIAL = "\x1b[H\r\x1b[6B\x1b[48;5;237m\x1b[38;5;246m❯\x1b[3
 const CLEAR_SLASH_MENU = "\x1b[H\r\x1b[2C\x1b[45B\x1b[38;5;153m❯ /\x1b[1mclear\x1b[22m  Start a new session with empty context\r\x1b[2C\x1b[2B/clear\x1b[39m\x1b[7m \r\x1b[18C\x1b[2B\x1b[27m\x1b[K\x1b[50;1H\x1b[48;9H";
 
 test("clearFinished は ❯ が再送されない 2.1.337 の差分描画と、従来の ❯ 再描画の両方で真になる", () => {
+  // T043
   assert.equal(clearFinished(plainScreen(CLEAR_DIFF_TURN1)), true);
   assert.equal(clearFinished(plainScreen(CLEAR_DIFF_TURN2)), true);
   assert.equal(clearFinished(plainScreen(CLEAR_DIFF_INITIAL)), true);
@@ -138,6 +139,7 @@ test("clearFinished は ❯ が再送されない 2.1.337 の差分描画と、�
 });
 
 test("反例: clearFinished はスラッシュ候補欄・履歴吹き出し単体・応答中・信頼確認・空出力では偽になる", () => {
+  // T043
   assert.equal(clearFinished(""), false);
   assert.equal(clearFinished(plainScreen(CLEAR_SLASH_MENU)), false);
   assert.equal(clearFinished(" ❯   /clear "), false);
@@ -145,4 +147,80 @@ test("反例: clearFinished はスラッシュ候補欄・履歴吹き出し単�
   assert.equal(clearFinished("? for shortcuts · esc to interrupt"), false);
   assert.equal(clearFinished(trust("No")), false);
   assert.equal(clearFinished("Select login method: ❯ 1. Claude account"), false);
+});
+
+// Claude Code 2.1.337 に statusLine を設定して採った PTY の生出力（200 桁 × 50 行）。
+// BUSY・SLASH_MENU・STARTUP は桁埋めの空白と罫線を縮めてある
+// /clear 完了（2 回目以降。ヒント行に「← for agents」だけを描き直す）
+const STATUS_LINE_CLEAR = "\x1b[H\r\x1b[8B\x1b[K\r\x1b[2B\x1b[K\r\x1b[2B\x1b[K\r\x1b[2C\x1b[32B\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\r\x1b[18C\x1b[3B\x1b[38;5;246m · ← for agents\x1b[39m\x1b[50;1H\x1b[47;3H";
+// /clear 完了（1 回目。履歴に /clear の吹き出しが描かれる）
+const STATUS_LINE_CLEAR_FIRST = "\x1b[H\r\x1b[1C\x1b[6B\x1b[48;5;237m \x1b[38;5;231m/clear\x1b[39m  \r\x1b[2B\x1b[49m\x1b[K\r\x1b[2B\x1b[K\r\x1b[2C\x1b[34B\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\r\x1b[18C\x1b[3B\x1b[38;5;246m · ← for agents\x1b[39m\x1b[50;1H\x1b[47;3H";
+// /clear 完了（「← for agents」が消えたあと。文字が 1 つも描かれない）
+const STATUS_LINE_BARE_CLEAR = "\x1b[H\r\x1b[1C\x1b[6B\x1b[48;5;237m \x1b[38;5;231m/clear\x1b[39m  \r\x1b[2B\x1b[49m\x1b[K\r\x1b[2B\x1b[K\r\x1b[2C\x1b[34B\x1b[K\r\x1b[2C\x1b[2B\x1b[7m \x1b[27m\x1b[K\x1b[50;1H\x1b[47;3H";
+// /clear を打っている最中（候補欄。ヒント行を消す）
+const STATUS_LINE_SLASH_MENU = "\x1b[H\r\x1b[2C\x1b[44B\x1b[38;5;153m❯ /\x1b[1mclear\x1b[22m  Start a new session with empty context\r\x1b[2C\x1b[2B/clear\x1b[39m\x1b[7m \r\x1b[18C\x1b[3B\x1b[27m\x1b[K\x1b[50;1H\x1b[47;9H";
+// /clear を打っている最中（ヒント行がすでに消えていて、消すものが無い）
+const STATUS_LINE_SLASH_MENU_BARE = "\x1b[H\r\x1b[2C\x1b[44B\x1b[38;5;153m❯ /\x1b[1mclear\x1b[22m  Start a new session with empty context\r\x1b[2C\x1b[2B/clear\x1b[39m\x1b[7m \x1b[27m\x1b[50;1H\x1b[47;9H";
+// 応答中
+const STATUS_LINE_BUSY = "\x1b[H\r\x1b[6B\x1b[48;5;237m\x1b[38;5;246m❯ \x1b[38;5;231mcontinue\x1b[39m   \r\x1b[37B\x1b[49m\x1b[38;5;174m✽\x1b[3GMustering… \r\x1b[3B\x1b[38;5;246m❯\xa0\x1b[39m\x1b[7m \x1b[27m\x1b[K\r\x1b[18C\x1b[3B\x1b[38;5;246m · esc to interrupt · ← for agents\x1b[39m\x1b[50;1H\x1b[47;3H";
+// ターンの終わり
+const STATUS_LINE_TURN_DONE = "\x1b[H\r\x1b[8B\x1b[38;5;231m●\x1b[3G\x1b[39mloopback-1\r\x1b[2B\x1b[38;5;246m✻\x1b[3GBaked for 0s · done 5:45 PM\r\x1b[33B\x1b[39m\x1b[K\r\x1b[3B❯\xa0\r\x1b[21C\x1b[3B\x1b[38;5;246m← for agents\x1b[39m\x1b[K\x1b[50;1H\x1b[47;3H";
+// statusLine のスクリプトが出力した 1 行の描画
+const STATUS_LINE_OUTPUT = "\x1b[H\r\x1b[2C\x1b[48B\x1b[38;5;246m[probe-status] 5h 12% | 7d 34%\x1b[39m\x1b[50;1H\x1b[47;3H";
+// 起動直後（入力欄、モードの表示、ヒント行）
+const STATUS_LINE_STARTUP = "\x1b[39m❯\xa0\x1b[7m \r\x1b[1B\x1b[27m\x1b[38;5;244m────\r\x1b[2C\x1b[2B\x1b[38;5;246m⏸ manual mode on\x1b[39m\x1b[50;1H\x1b[47;3H\x1b[H\r\x1b[18C\x1b[49B\x1b[38;5;246m · ← for agents\x1b[39m\x1b[50;1H\x1b[47;3H";
+
+/** PTY の生出力から、TuiSession.clear と同じ引数で clearFinished を呼ぶ */
+const check = (raw: string) => clearFinished(plainScreen(raw), raw);
+
+test("T036 statusLine ありの /clear 完了（「← for agents」だけを描き直す差分）で真になる", () => {
+  assert.equal(check(STATUS_LINE_CLEAR), true);
+  assert.equal(check(STATUS_LINE_CLEAR_FIRST), true);
+  assert.equal(clearFinished(plainScreen(STATUS_LINE_CLEAR)), true);
+  assert.equal(clearFinished(plainScreen(STATUS_LINE_CLEAR_FIRST)), true);
+});
+
+test("T037 ヒントが消えたあとの /clear 完了（文字を描かない差分）でも、生の出力の空の入力欄で真になる", () => {
+  assert.equal(check(STATUS_LINE_BARE_CLEAR), true);
+  assert.equal(clearFinished(plainScreen(STATUS_LINE_BARE_CLEAR)), false);
+});
+
+test("T038 反例: /clear を打っている最中の描画では偽になる", () => {
+  assert.equal(check(STATUS_LINE_SLASH_MENU), false);
+  assert.equal(check(STATUS_LINE_SLASH_MENU_BARE), false);
+});
+
+test("T039 反例: 応答中の描画（空の入力欄の後ろに esc to interrupt · ← for agents が続く）では偽になる", () => {
+  assert.equal(clearFinished(" · esc to interrupt · ← for agents"), false);
+  assert.equal(check(STATUS_LINE_BUSY), false);
+});
+
+test("T040 境界値: 空の入力欄の描き直しは、応答中の表示より後ろにあるときだけ真になる", () => {
+  assert.equal(check(STATUS_LINE_BUSY + STATUS_LINE_BARE_CLEAR), true);
+  assert.equal(check(STATUS_LINE_BARE_CLEAR + STATUS_LINE_BUSY), false);
+});
+
+test("T041 statusLine の出力の描き直しだけでは真にならず、前の描画の判定も変えない", () => {
+  assert.equal(check(STATUS_LINE_OUTPUT), false);
+  assert.equal(check(STATUS_LINE_BARE_CLEAR + STATUS_LINE_OUTPUT), true);
+  assert.equal(check(STATUS_LINE_SLASH_MENU + STATUS_LINE_OUTPUT), false);
+});
+
+test("T042 反例: 信頼確認とログインの画面は、生の出力に空の入力欄の描き直しがあっても偽になる", () => {
+  const emptyInput = "\x1b[7m \x1b[27m\x1b[K";
+  assert.equal(clearFinished(trust("Yes"), emptyInput), false);
+  assert.equal(clearFinished("Select login method: ❯ 1. Claude account", emptyInput), false);
+});
+
+test("T043 回帰: 引数 1 つの clearFinished は従来の固定値で同じ結果を返し、空の入力では偽になる", () => {
+  for (const raw of [CLEAR_DIFF_TURN1, CLEAR_DIFF_TURN2, CLEAR_DIFF_INITIAL]) assert.equal(clearFinished(plainScreen(raw)), true);
+  assert.equal(clearFinished(plainScreen(CLEAR_SLASH_MENU)), false);
+  assert.equal(clearFinished("", ""), false);
+});
+
+test("T044 回帰: statusLine ありの描画でも turnFinished と screenState の結果は変わらない", () => {
+  assert.equal(turnFinished(plainScreen(STATUS_LINE_BUSY + STATUS_LINE_TURN_DONE + STATUS_LINE_OUTPUT)), true);
+  assert.equal(turnFinished(plainScreen(STATUS_LINE_BUSY + STATUS_LINE_OUTPUT)), false);
+  assert.equal(screenState(plainScreen(STATUS_LINE_BUSY + STATUS_LINE_OUTPUT)), "busy");
+  assert.equal(screenState(plainScreen(STATUS_LINE_STARTUP + STATUS_LINE_OUTPUT)), "prompt");
 });
