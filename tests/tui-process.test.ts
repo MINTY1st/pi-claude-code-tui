@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import * as http from "node:http";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -556,6 +556,170 @@ test("2.1.337 の差分描画（❯ を再送しない /clear）でも、同じ 
     }
     assert.equal(await startedCount(log), 1);
     assert.deepEqual(upstream.bodies.map((body) => JSON.parse(body).messages[0].content.at(-1).text), ["1ターン目", "2ターン目", "3ターン目"]);
+  });
+});
+
+interface StatusLineFixture {
+  /** 偽の Claude Code のユーザー設定ディレクトリ（一時ディレクトリの中） */
+  configDirectory: string;
+  /** 1ターン分の要求。extra の環境変数と、settings.json を記録する FAKE_SETTINGS_DOC_LOG を足す */
+  request: (text: string, extra?: Record<string, string>) => RunClaudeInput;
+  /** 起動ごとに偽の Claude Code が読んだ --settings の文書 */
+  launchedSettings: () => Promise<Record<string, unknown>[]>;
+  writeUserSettings: (document: unknown) => Promise<void>;
+}
+
+function statusLineFixture(input: (text: string) => RunClaudeInput): StatusLineFixture {
+  const root = input("").cwd!;
+  const configDirectory = join(root, "claude-config");
+  const settingsDocLog = join(root, "settings-doc.log");
+  const request = (text: string, extra: Record<string, string> = {}): RunClaudeInput => {
+    const base = input(text);
+    return { ...base, env: { ...base.env, FAKE_SETTINGS_DOC_LOG: settingsDocLog, ...extra } };
+  };
+  const launchedSettings = async () =>
+    (await readFile(settingsDocLog, "utf8")).trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+  const writeUserSettings = async (document: unknown) => {
+    await mkdir(configDirectory, { recursive: true });
+    await writeFile(join(configDirectory, "settings.json"), typeof document === "string" ? document : JSON.stringify(document), "utf8");
+  };
+  return { configDirectory, request, launchedSettings, writeUserSettings };
+}
+
+const DEFAULT_SETTINGS = { env: { CLAUDE_CODE_EXTRA_BODY: "{}" }, showThinkingSummaries: true };
+const USER_SETTINGS = { statusLine: { type: "command", command: "node inherited.mjs", refreshInterval: 2 }, theme: "dark" };
+
+test("T023 回帰: statusLine の変数が無い要求の settings.json は既定のままで、ユーザー設定の statusLine を読まない", async () => {
+  await withFixture({}, async (_upstream, input) => {
+    const fixture = statusLineFixture(input);
+    await fixture.writeUserSettings(USER_SETTINGS);
+    await runTuiRequest(fixture.request("一つ目", { PI_CLAUDE_CODE_CONFIG_DIR: fixture.configDirectory }));
+    const [launched] = await fixture.launchedSettings();
+    assert.deepEqual(launched, DEFAULT_SETTINGS);
+    assert.ok(!("statusLine" in launched!));
+  });
+});
+
+test("T024 回帰: statusLine の変数が無ければ、ユーザー設定の statusLine を書き換えても Claude Code を作り直さない", async () => {
+  await withFixture({}, async (_upstream, input, log) => {
+    const fixture = statusLineFixture(input);
+    const extra = { PI_CLAUDE_CODE_CONFIG_DIR: fixture.configDirectory };
+    await fixture.writeUserSettings(USER_SETTINGS);
+    await runTuiRequest(fixture.request("一つ目", extra));
+    await fixture.writeUserSettings({ statusLine: { type: "command", command: "node changed.mjs" } });
+    await runTuiRequest(fixture.request("二つ目", extra));
+    assert.equal(await startedCount(log), 1);
+  });
+});
+
+test("T025 STATUS_LINE_COMMAND を渡した要求の settings.json は、そのコマンドの statusLine を持つ", async () => {
+  await withFixture({}, async (_upstream, input) => {
+    const fixture = statusLineFixture(input);
+    await runTuiRequest(fixture.request("一つ目", { PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node sl.mjs" }));
+    assert.deepEqual(await fixture.launchedSettings(), [{ ...DEFAULT_SETTINGS, statusLine: { type: "command", command: "node sl.mjs" } }]);
+  });
+});
+
+test("T026 STATUS_LINE_INHERIT=1 の要求は、ユーザー設定の statusLine の既知の項目だけを写し、ほかのキーを持ち込まない", async () => {
+  await withFixture({}, async (_upstream, input) => {
+    const fixture = statusLineFixture(input);
+    await fixture.writeUserSettings({
+      statusLine: { ...USER_SETTINGS.statusLine, unknownField: "drop-me" },
+      env: { SECRET_LIKE: "secret-like-value" },
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "hook-command-value" }] }] },
+      permissions: { allow: ["permission-value"] },
+      model: "model-value",
+    });
+    await runTuiRequest(fixture.request("一つ目", { PI_CLAUDE_CODE_CONFIG_DIR: fixture.configDirectory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" }));
+    const [launched] = await fixture.launchedSettings();
+    assert.deepEqual(Object.keys(launched!), ["env", "showThinkingSummaries", "statusLine"]);
+    assert.deepEqual(Object.keys(launched!.env as object), ["CLAUDE_CODE_EXTRA_BODY"]);
+    assert.deepEqual(launched!.statusLine, USER_SETTINGS.statusLine);
+    const text = JSON.stringify(launched);
+    for (const value of ["drop-me", "SECRET_LIKE", "secret-like-value", "hook-command-value", "permission-value", "model-value"]) {
+      assert.ok(!text.includes(value), value);
+    }
+  });
+});
+
+test("T027 COMMAND と INHERIT=1 の両方を渡した要求の statusLine は、COMMAND の値だけになる", async () => {
+  await withFixture({}, async (_upstream, input) => {
+    const fixture = statusLineFixture(input);
+    await fixture.writeUserSettings(USER_SETTINGS);
+    await runTuiRequest(fixture.request("一つ目", {
+      PI_CLAUDE_CODE_CONFIG_DIR: fixture.configDirectory,
+      PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node explicit.mjs",
+      PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1",
+    }));
+    const [launched] = await fixture.launchedSettings();
+    assert.deepEqual(launched!.statusLine, { type: "command", command: "node explicit.mjs" });
+  });
+});
+
+test("T028 反例: INHERIT=1 でユーザー設定が無い・壊れていても要求は成功し、settings.json に statusLine を書かない", async () => {
+  await withFixture({}, async (_upstream, input) => {
+    const fixture = statusLineFixture(input);
+    const extra = { PI_CLAUDE_CODE_CONFIG_DIR: fixture.configDirectory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" };
+    const missing = await runTuiRequest({ ...fixture.request("一つ目", extra), sessionId: "missing-settings" });
+    await fixture.writeUserSettings('{ "statusLine": ');
+    const broken = await runTuiRequest({ ...fixture.request("二つ目", extra), sessionId: "broken-settings" });
+    for (const output of [missing, broken]) assert.deepEqual(output.message.content, [{ type: "text", text: "hello" }]);
+    const launched = await fixture.launchedSettings();
+    assert.equal(launched.length, 2);
+    for (const document of launched) assert.deepEqual(document, DEFAULT_SETTINGS);
+  });
+});
+
+test("T029 COMMAND が同じ 2 ターンと、INHERIT=1 でユーザー設定が同じ 2 ターンは、同じ Claude Code を使い回す", async () => {
+  await withFixture({}, async (_upstream, input, log) => {
+    const fixture = statusLineFixture(input);
+    await fixture.writeUserSettings(USER_SETTINGS);
+    const command = { PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node sl.mjs" };
+    const inherit = { PI_CLAUDE_CODE_CONFIG_DIR: fixture.configDirectory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" };
+    for (const text of ["一つ目", "二つ目"]) await runTuiRequest({ ...fixture.request(text, command), sessionId: "command" });
+    assert.equal(await startedCount(log), 1);
+    for (const text of ["一つ目", "二つ目"]) await runTuiRequest({ ...fixture.request(text, inherit), sessionId: "inherit" });
+    assert.equal(await startedCount(log), 2);
+  });
+});
+
+test("T030 INHERIT=1 でユーザー設定の statusLine.command を書き換えると、次のターンは新しいコマンドで Claude Code を作り直す", async () => {
+  await withFixture({}, async (_upstream, input, log) => {
+    const fixture = statusLineFixture(input);
+    const inherit = { PI_CLAUDE_CODE_CONFIG_DIR: fixture.configDirectory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" };
+    await fixture.writeUserSettings(USER_SETTINGS);
+    await runTuiRequest(fixture.request("一つ目", inherit));
+    await fixture.writeUserSettings({ ...USER_SETTINGS, statusLine: { type: "command", command: "node changed.mjs" } });
+    await runTuiRequest(fixture.request("二つ目", inherit));
+    assert.equal(await startedCount(log), 2);
+    const launched = await fixture.launchedSettings();
+    assert.deepEqual(launched[1]!.statusLine, { type: "command", command: "node changed.mjs" });
+  });
+});
+
+test("T031 反例: INHERIT=1 でユーザー設定の statusLine 以外のキーだけを書き換えても、Claude Code を作り直さない", async () => {
+  await withFixture({}, async (_upstream, input, log) => {
+    const fixture = statusLineFixture(input);
+    const inherit = { PI_CLAUDE_CODE_CONFIG_DIR: fixture.configDirectory, PI_CLAUDE_CODE_STATUS_LINE_INHERIT: "1" };
+    await fixture.writeUserSettings(USER_SETTINGS);
+    await runTuiRequest(fixture.request("一つ目", inherit));
+    await fixture.writeUserSettings({ ...USER_SETTINGS, theme: "light" });
+    await runTuiRequest(fixture.request("二つ目", inherit));
+    assert.equal(await startedCount(log), 1);
+  });
+});
+
+test("T032 COMMAND の値を変えると Claude Code を作り直し、外すと statusLine の無い settings.json で作り直す", async () => {
+  await withFixture({}, async (_upstream, input, log) => {
+    const fixture = statusLineFixture(input);
+    await runTuiRequest(fixture.request("一つ目", { PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node first.mjs" }));
+    await runTuiRequest(fixture.request("二つ目", { PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node second.mjs" }));
+    assert.equal(await startedCount(log), 2);
+    await runTuiRequest(fixture.request("三つ目"));
+    assert.equal(await startedCount(log), 3);
+    const launched = await fixture.launchedSettings();
+    assert.deepEqual(launched.map((document) => (document.statusLine as { command?: string } | undefined)?.command), ["node first.mjs", "node second.mjs", undefined]);
+    assert.ok(!("statusLine" in launched[2]!));
   });
 });
 
