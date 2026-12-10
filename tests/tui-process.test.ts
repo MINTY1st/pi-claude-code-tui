@@ -723,6 +723,28 @@ test("T032 COMMAND の値を変えると Claude Code を作り直し、外すと
   });
 });
 
+/** statusLine ありの /clear の描き方 mode で 3 ターンを通し、起動回数・clearError・上流の発言を確かめる */
+async function assertThreeTurnsReuse(mode: string): Promise<void> {
+  await withFixture({}, async (upstream, input, log) => {
+    const fixture = statusLineFixture(input);
+    const extra = { PI_CLAUDE_CODE_STATUS_LINE_COMMAND: "node sl.mjs", FAKE_CLEAR_MODE: mode };
+    for (const text of ["1ターン目", "2ターン目", "3ターン目"]) {
+      const output = await runTuiRequest(fixture.request(text, extra));
+      assert.equal(output.relay.clearError, undefined, text);
+    }
+    assert.equal(await startedCount(log), 1);
+    assert.deepEqual(upstream.bodies.map((body) => JSON.parse(body).messages[0].content.at(-1).text), ["1ターン目", "2ターン目", "3ターン目"]);
+  });
+}
+
+test("T048 statusLine ありで文字を描かない /clear でも、3 ターンを同じ Claude Code で通す", async () => {
+  await assertThreeTurnsReuse("status-line-bare");
+});
+
+test("T049 statusLine ありで「← for agents」だけを描き直す /clear でも、3 ターンを同じ Claude Code で通す", async () => {
+  await assertThreeTurnsReuse("status-line");
+});
+
 test("pendingClear の実行中に次のターンが来ても完了を待ち、/clear が失敗したら壊れたプロセスを閉じて新しいプロセスへフォールバックし診断を残す", async (context) => {
   const sessions: TuiSession[] = [];
   const start = TuiSession.start;
