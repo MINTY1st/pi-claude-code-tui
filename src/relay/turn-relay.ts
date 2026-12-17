@@ -14,6 +14,8 @@ function copy<T>(value: T): T {
 
 export class AnthropicCapture {
   message?: NativeMessage;
+  /** message_delta can overwrite the model on the final message. */
+  startModel?: unknown;
   complete = false;
   /** Error reported inside an otherwise successful (HTTP 200) event stream. */
   error?: string;
@@ -63,6 +65,7 @@ export class AnthropicCapture {
   private apply(event: AnthropicStreamEvent): void {
     switch (event.type) {
       case "message_start":
+        this.startModel = event.message?.model;
         this.message = copy(event.message);
         break;
       case "content_block_start":

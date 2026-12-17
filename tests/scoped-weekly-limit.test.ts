@@ -4,6 +4,9 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { runTuiRequest } from "../src/tui/tui-process.ts";
+import type { RunClaudeInput } from "../src/request/run-types.ts";
 import { TurnRelay } from "../src/relay/turn-relay.ts";
 import { scopedWeeklyDiagnostic, scopedWeeklyLimitDetails } from "../src/shared/scoped-weekly-limit.ts";
 import { rateLimitFromHeaders, scopedWeeklyFromHeaders } from "../src/relay/rate-limit-headers.ts";
@@ -71,6 +74,23 @@ test("T069 課金ガード用の既存の 6 欄にモデル別の値を混ぜな
 interface Reply {
   headers: Record<string, string>;
   status?: number;
+  responseModel?: string;
+  deltaModel?: string;
+  streamError?: boolean;
+}
+
+const usage = { input_tokens: 1, output_tokens: 1 };
+const content = [{ type: "text", text: "ok" }];
+
+function eventStream(reply: Reply): string {
+  const message = { role: "assistant", content, usage, model: reply.responseModel };
+  const delta = { stop_reason: "end_turn", model: reply.deltaModel };
+  return [
+    { type: "message_start", message },
+    { type: "message_delta", delta },
+    ...(reply.streamError ? [{ type: "error", error: { message: "stream error" } }] : []),
+    { type: "message_stop" },
+  ].map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
 }
 
 async function loopback(context: TestContext, ...replies: Reply[]) {
@@ -81,7 +101,7 @@ async function loopback(context: TestContext, ...replies: Reply[]) {
     const reply = replies[requests.length];
     requests.push(body);
     response.writeHead(reply?.status ?? 200, { "content-type": "text/event-stream", ...reply?.headers });
-    response.end();
+    response.end(reply && eventStream(reply));
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   context.after(() => { server.close(); });
@@ -135,4 +155,113 @@ test("T061 HTTP 429 ではヘッダーが揃っていても値を記録しない
 
 test("T062 診断は契約と一致し、時刻には応答ヘッダーの観測時刻を使う", () => {
   assert.deepEqual(scopedWeeklyDiagnostic(valid.diagnostic.details), valid.diagnostic);
+});
+
+const fakeEnvironment = {
+  PI_CLAUDE_CODE_COMMAND: fileURLToPath(new URL("./fixtures/fake-claude.mjs", import.meta.url)),
+  PI_CLAUDE_CODE_TUI: "1",
+};
+const timeoutMs = 10_000;
+
+async function tuiFixture(context: TestContext, ...replies: Reply[]) {
+  const upstream = await loopback(context, ...replies);
+  // 起動を待つ間は時計を進め、応答の観測中だけ合成時刻に固定する。応答が止まっても時間切れにはできるようにする。
+  const now = Date.now;
+  const start = now();
+  context.mock.method(Date, "now", () => {
+    const elapsed = now() - start;
+    return observedAt + (upstream.requests.length ? Math.max(0, elapsed - timeoutMs) : elapsed);
+  });
+  const input: RunClaudeInput = {
+    model: valid.responseModel,
+    frames: [{ type: "user", message: { role: "user", content: [{ type: "text", text: "hello" }] } }],
+    systemPrompt: "system",
+    manifest: [],
+    extraBody: {},
+    env: fakeEnvironment,
+    upstreamUrl: upstream.url,
+    timeoutMs,
+  };
+  return { ...upstream, input };
+}
+
+test("T064 対話 TUI の 1 回の要求から Fable 応答の 6 欄を返す", async (context) => {
+  const { input, requests } = await tuiFixture(context, valid);
+  const output = await runTuiRequest({ ...input, model: "default" });
+  assert.deepEqual(output.scopedWeeklyLimit, valid.diagnostic.details);
+  assert.equal(output.relay.upstreamRequests, 1);
+  assert.equal(requests.length, 1);
+});
+
+const planOnly = { "anthropic-ratelimit-unified-status": "allowed" };
+
+test("T065 週枠ヘッダーがなければ本文・中継・課金情報を保ち、新しい欄を置かない", async (context) => {
+  const { input } = await tuiFixture(context, { ...valid, headers: planOnly });
+  const output = await runTuiRequest(input);
+  assert.deepEqual(output.message.content, content);
+  assert.deepEqual(output.relay, { upstreamRequests: 1, blockedRequests: 0, requestId: undefined });
+  assert.deepEqual(output.rateLimit, { status: "allowed", isUsingOverage: false });
+  assert.ok(!Object.hasOwn(output, "scopedWeeklyLimit"));
+});
+
+test("T066 要求が Fable でも応答モデルがなければ週枠の欄を置かない", async (context) => {
+  const { input } = await tuiFixture(context, { headers: valid.headers });
+  const output = await runTuiRequest(input);
+  assert.ok(!Object.hasOwn(output.message, "model"));
+  assert.ok(!Object.hasOwn(output, "scopedWeeklyLimit"));
+});
+
+test("T067 使用量クレジットで払った応答は週枠の欄を返す前に課金エラーになる", async (context) => {
+  const headers = {
+    ...valid.headers,
+    "anthropic-ratelimit-unified-status": "rejected",
+    "anthropic-ratelimit-unified-overage-status": "allowed",
+  };
+  const { input } = await tuiFixture(context, { ...valid, headers });
+  await assert.rejects(runTuiRequest({
+    ...input, env: { ...fakeEnvironment, PI_CLAUDE_CODE_ALLOW_USAGE_CREDITS: undefined },
+  }), /^Error: Claude Code billing: .*usage credits/u);
+});
+
+for (const reply of [
+  { ...valid, deltaModel: valid.responseModel + "-other" },
+  { headers: valid.headers, deltaModel: valid.responseModel },
+]) {
+  const change = "responseModel" in reply ? "変更" : "追加";
+  test(`T074 message_delta がモデルを${change}しても本文だけを従来どおり返す`, async (context) => {
+    const { input } = await tuiFixture(context, reply);
+    const output = await runTuiRequest(input);
+    assert.deepEqual(output.message, { role: "assistant", content, usage, stop_reason: "end_turn", model: reply.deltaModel });
+    assert.ok(!Object.hasOwn(output, "scopedWeeklyLimit"));
+  });
+}
+
+test("T075 ストリームの error の後に完了しても成功応答に週枠を付けない", async (context) => {
+  const { input } = await tuiFixture(context, { ...valid, streamError: true });
+  const events: string[] = [];
+  const output = await runTuiRequest({ ...input, onEvent: (event) => events.push(event.type) });
+  assert.deepEqual(events.slice(-2), ["error", "message_stop"]);
+  assert.equal(output.result.subtype, "success");
+  assert.deepEqual(output.message.content, content);
+  assert.ok(!Object.hasOwn(output, "scopedWeeklyLimit"));
+});
+
+test("T075 message_stop の処理中に中継が失敗しても成功応答に週枠を付けない", async (context) => {
+  const { input } = await tuiFixture(context, valid);
+  let failure: TurnRelay["failure"];
+  const settled = TurnRelay.prototype.settled;
+  context.mock.method(TurnRelay.prototype, "settled", async function (this: TurnRelay) {
+    await settled.call(this);
+    failure = this.failure;
+  });
+  const output = await runTuiRequest({
+    ...input,
+    onEvent: (event) => {
+      if (event.type === "message_stop") throw new Error("fixture event failure");
+    },
+  });
+  assert.equal(failure?.kind, "capture");
+  assert.equal(output.result.subtype, "success");
+  assert.deepEqual(output.message.content, content);
+  assert.ok(!Object.hasOwn(output, "scopedWeeklyLimit"));
 });
