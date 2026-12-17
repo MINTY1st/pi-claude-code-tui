@@ -22,6 +22,8 @@ In both paths Claude Code is started with `ANTHROPIC_BASE_URL` pointing to a loc
 
 Authentication headers pass through the relay; the extension never reads Claude Code's credential files.
 
+The relay reads the `7d_oi` utilization and reset headers, which the provider reports as a `claude-code.scoped-weekly-limit` estimate only on successful interactive Fable responses.
+
 ```mermaid
 flowchart LR
     Pi[Pi agent loop] -->|frames, options| S[streamClaudeCode]
@@ -54,7 +56,7 @@ Each folder under `src/` is one layer. Imports only point in the directions belo
 | Folder | Role | Files | May import |
 |---|---|---|---|
 | `src/` | Extension entry; picks the path for each call | `index.ts`, `provider.ts`, `stream.ts` | everything |
-| `shared/` | Types and settings used everywhere | `native-types.ts`, `billing.ts`, `model-catalog.ts`, `env.ts` | `shared/` |
+| `shared/` | Types and settings used everywhere | `native-types.ts`, `billing.ts`, `model-catalog.ts`, `env.ts`, `scoped-weekly-limit.ts` | `shared/` |
 | `request/` | Converting Pi's conversation into native frames | `transcript.ts`, `tool-config.ts`, `tool-history.ts`, `tool-call-ids.ts`, `thinking-replay.ts`, `cache-breakpoints.ts`, `initial-request.ts`, `run-types.ts` | `shared/`, `request/` |
 | `relay/` | Relay and response checks | `turn-relay.ts`, `relay-failure.ts`, `response-checks.ts`, `rate-limit-headers.ts` | `shared/`, `relay/` |
 | `claude/` | Finding and starting the Claude Code executable | `claude-executable.ts`, `claude-models.ts`, `claude-spawn.ts`, `status-line.ts`, `inert-mcp.mjs` | `shared/`, `claude/` |

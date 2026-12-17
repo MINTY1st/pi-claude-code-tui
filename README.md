@@ -77,6 +77,22 @@ By default this extension starts Claude Code without your settings, so a `status
 - Changing either variable, or the inherited `statusLine`, restarts the cached Claude Code process on the next call.
 - Checked with Claude Code 2.1.337 on WSL2. Not tested on Windows.
 
+### Model-scoped weekly limit (estimate)
+
+Only successful Fable responses in the interactive TUI can include the `claude-code.scoped-weekly-limit` diagnostic. The relay reads `anthropic-ratelimit-unified-7d_oi-utilization` and `anthropic-ratelimit-unified-7d_oi-reset` from the existing HTTP 200 response. The provider omits the diagnostic if either value is missing or invalid; it never substitutes zero. It does not attach the diagnostic to failed, refused or interrupted turns, other models, or `claude -p` responses.
+
+The estimate is based on one comparison on one account at one point in time with Claude Code 2.1.337. Both values matched the Fable row in `/usage` within preset tolerances and were distinct from the overall weekly limit. This was not independent confirmation: the display may have used a cached value rather than a fresh server response. The headers are undocumented. Their availability, units and the models they cover may change.
+
+The diagnostic's `timestamp` equals `details.observedAt`. Its `details` object contains:
+
+- `v`: `1`; `window`: `7d_oi`.
+- `usedFraction`: fraction used, from 0 to 1. Values over 1 through 2 are capped at 1; larger values are rejected.
+- `resetsAt`: reset time in Unix seconds, rounded down, after the observation and at most eight days later.
+- `observedAt`: time the relay received the headers, in Unix milliseconds.
+- `responseModel`: the model from `message_start`, matching `^claude-fable-[a-z0-9.-]+$` and at most 64 characters long. It must agree with the final response model.
+
+Pi stores this diagnostic in the session record alongside `claude-code.rate-limit`. Sharing or exporting a session includes the usage fraction, reset and observation times, and model name. There is no separate switch to disable it. This feature adds no requests, `/usage` commands, background processes or reads of credentials, settings or caches.
+
 ## Limitations
 
 - Claude Code updates may break terminal-output detection. One live test timed out; retries passed, but the cause remains unknown.

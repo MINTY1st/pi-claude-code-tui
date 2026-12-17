@@ -4,7 +4,8 @@ import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { AnthropicStreamEvent, NativeContentBlock, NativeMessage } from "../shared/native-types.ts";
 import type { RateLimitInfo } from "../shared/billing.ts";
-import { rateLimitFromHeaders } from "./rate-limit-headers.ts";
+import type { ScopedWeeklyWindow } from "../shared/scoped-weekly-limit.ts";
+import { rateLimitFromHeaders, scopedWeeklyFromHeaders } from "./rate-limit-headers.ts";
 import { CaptureError, relayFailure, type RelayFailure, type RelayFailureKind } from "./relay-failure.ts";
 
 function copy<T>(value: T): T {
@@ -13,6 +14,8 @@ function copy<T>(value: T): T {
 
 export class AnthropicCapture {
   message?: NativeMessage;
+  /** message_delta can overwrite the model on the final message. */
+  startModel?: unknown;
   complete = false;
   /** Error reported inside an otherwise successful (HTTP 200) event stream. */
   error?: string;
@@ -62,6 +65,7 @@ export class AnthropicCapture {
   private apply(event: AnthropicStreamEvent): void {
     switch (event.type) {
       case "message_start":
+        this.startModel = event.message?.model;
         this.message = copy(event.message);
         break;
       case "content_block_start":
@@ -194,6 +198,7 @@ export class TurnRelay {
   requestId?: string;
   /** Plan-limit status read from the upstream response headers. */
   rateLimit?: RateLimitInfo;
+  scopedWeekly?: ScopedWeeklyWindow;
   failure?: RelayFailure;
   errorBody = Buffer.alloc(0);
   originalRequestBody?: Buffer;
@@ -253,6 +258,7 @@ export class TurnRelay {
     this.status = undefined;
     this.requestId = undefined;
     this.rateLimit = undefined;
+    this.scopedWeekly = undefined;
     this.failure = undefined;
     this.errorBody = Buffer.alloc(0);
     this.originalRequestBody = undefined;
@@ -384,6 +390,7 @@ export class TurnRelay {
     this.status = upstreamResponse.statusCode;
     this.requestId = upstreamRequestId(upstreamResponse.headers);
     this.rateLimit = rateLimitFromHeaders(upstreamResponse.headers);
+    if (this.status === 200) this.scopedWeekly = scopedWeeklyFromHeaders(upstreamResponse.headers, Date.now());
 
     response.writeHead(upstreamResponse.statusCode ?? 502, downstreamResponseHeaders(upstreamResponse.headers));
 

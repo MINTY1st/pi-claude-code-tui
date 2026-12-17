@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerSessionResourceCleanup } from "@earendil-works/pi-ai";
 import { guardUsageCredits } from "../shared/billing.ts";
+import { scopedWeeklyLimitDetails } from "../shared/scoped-weekly-limit.ts";
 import { claudeSettingsJson, processEnvironment } from "../claude/claude-spawn.ts";
 import { readyClaudeCommand } from "../claude/claude-executable.ts";
 import { resolveStatusLine, type ClaudeStatusLine } from "../claude/status-line.ts";
@@ -197,6 +198,10 @@ class TuiWorker {
     const usage = completeUsage(message.usage);
     const rateLimit = this.relay.rateLimit;
     guardUsageCredits(rateLimit, { ...process.env, ...input.env });
+    const { startModel, error } = this.relay.capture;
+    const scopedWeeklyLimit = !error && !this.relay.failure && startModel === message.model
+      ? scopedWeeklyLimitDetails(this.relay.scopedWeekly, startModel)
+      : undefined;
     const result: NativeResult = { type: "result", subtype: "success", is_error: false, num_turns: 1, usage };
     const initial = this.relay.originalRequestBody ? initialContext(this.relay.originalRequestBody) : undefined;
     return {
@@ -208,6 +213,7 @@ class TuiWorker {
       initialUserPrefix: input.initialUserPrefix ?? initial?.userPrefix,
       initialSystemMessages: input.initialSystemMessages ?? initial?.systemMessages,
       rateLimit,
+      ...(scopedWeeklyLimit ? { scopedWeeklyLimit } : {}),
     };
   }
 

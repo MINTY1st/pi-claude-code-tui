@@ -1,4 +1,5 @@
 import type { RateLimitInfo } from "../shared/billing.ts";
+import type { ScopedWeeklyLimitDetails } from "../shared/scoped-weekly-limit.ts";
 import type {
   AnthropicStreamEvent,
   NativeFrame,
@@ -50,4 +51,5 @@ export interface RunClaudeOutput {
   initialSystemMessages?: unknown[];
   /** Latest plan-limit status Claude Code reported for this turn. */
   rateLimit?: RateLimitInfo;
+  scopedWeeklyLimit?: ScopedWeeklyLimitDetails;
 }
