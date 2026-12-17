@@ -5,6 +5,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { normalizeContext } from "@earendil-works/pi-ai";
+import { CLAUDE_CODE_MODELS } from "../src/shared/model-catalog.ts";
+import { streamClaudeCode } from "../src/stream.ts";
 import { runTuiRequest } from "../src/tui/tui-process.ts";
 import type { RunClaudeInput } from "../src/request/run-types.ts";
 import { TurnRelay } from "../src/relay/turn-relay.ts";
@@ -77,6 +80,7 @@ interface Reply {
   responseModel?: string;
   deltaModel?: string;
   streamError?: boolean;
+  stopReason?: string;
 }
 
 const usage = { input_tokens: 1, output_tokens: 1 };
@@ -84,7 +88,7 @@ const content = [{ type: "text", text: "ok" }];
 
 function eventStream(reply: Reply): string {
   const message = { role: "assistant", content, usage, model: reply.responseModel };
-  const delta = { stop_reason: "end_turn", model: reply.deltaModel };
+  const delta = { stop_reason: reply.stopReason ?? "end_turn", model: reply.deltaModel };
   return [
     { type: "message_start", message },
     { type: "message_delta", delta },
@@ -264,4 +268,56 @@ test("T075 message_stop の処理中に中継が失敗しても成功応答に�
   assert.equal(output.result.subtype, "success");
   assert.deepEqual(output.message.content, content);
   assert.ok(!Object.hasOwn(output, "scopedWeeklyLimit"));
+});
+
+async function streamReply(context: TestContext, reply: Reply) {
+  const { url } = await tuiFixture(context, reply);
+  // streamClaudeCode は upstreamUrl を受け取らないため、中継の起動前にループバックに固定する。
+  const start = TurnRelay.prototype.start;
+  context.mock.method(TurnRelay.prototype, "start", function (this: TurnRelay) {
+    this["upstream"].href = url;
+    return start.call(this);
+  });
+  const model = CLAUDE_CODE_MODELS.find((item) => item.id === valid.responseModel);
+  assert.ok(model);
+  const transcript = normalizeContext({ messages: [{ role: "user", content: "hello", timestamp: observedAt }] });
+  const stream = streamClaudeCode(model, transcript, { env: fakeEnvironment, timeoutMs });
+  for await (const event of stream) {
+    if (event.type === "done" || event.type === "error") return event;
+  }
+  assert.fail("missing terminal event");
+}
+
+const replayAndRelay = ["claude-code.native-assistant.v1", "claude-code.turn-relay"];
+const withPlan = [...replayAndRelay, "claude-code.rate-limit"];
+const turnDetails = [
+  { upstreamRequests: 1, blockedRequests: 0, requestId: undefined },
+  { status: "allowed", isUsingOverage: false },
+];
+
+test("T062 正常な done には既存の診断の後ろに週枠を 1 つだけ付ける", async (context) => {
+  const event = await streamReply(context, valid);
+  assert.equal(event.type, "done");
+  const diagnostics = event.message.diagnostics;
+  assert.deepEqual(diagnostics?.map((item) => item.type), [...withPlan, valid.diagnostic.type]);
+  assert.deepEqual(diagnostics?.slice(1, -1).map((item) => item.details), turnDetails);
+  assert.deepEqual(diagnostics?.at(-1), valid.diagnostic);
+});
+
+for (const { headers, types } of [{ headers: planOnly, types: withPlan }, { headers: {}, types: replayAndRelay }]) {
+  test(`T063 週枠のない done には既存の診断 ${types.length} 件だけを順に残す`, async (context) => {
+    const event = await streamReply(context, { ...valid, headers });
+    assert.equal(event.type, "done");
+    const diagnostics = event.message.diagnostics;
+    assert.deepEqual(diagnostics?.map((item) => item.type), types);
+    assert.deepEqual(diagnostics?.slice(1).map((item) => item.details), turnDetails.slice(0, types.length - 1));
+  });
+}
+
+test("T073 HTTP 200 でも拒否の error には既存の 3 診断だけを順に残す", async (context) => {
+  const event = await streamReply(context, { ...valid, stopReason: "refusal" });
+  assert.equal(event.type, "error");
+  assert.equal(event.reason, "error");
+  assert.equal(event.error.rawStopReason, "refusal");
+  assert.deepEqual(event.error.diagnostics?.map((item) => item.type), withPlan);
 });

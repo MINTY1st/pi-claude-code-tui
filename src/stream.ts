@@ -17,6 +17,7 @@ import {
   type TranscriptContext,
 } from "@earendil-works/pi-ai";
 import { describeUsageCreditsRejection } from "./shared/billing.ts";
+import { scopedWeeklyDiagnostic } from "./shared/scoped-weekly-limit.ts";
 import { runClaudeRequest } from "./print/claude-print-cache.ts";
 import type { RunClaudeInput, RunClaudeOutput } from "./request/run-types.ts";
 import { runTuiRequest, tuiModeEnabled } from "./tui/tui-process.ts";
@@ -450,6 +451,8 @@ async function runTurn(
     output.diagnostics = [...(output.diagnostics ?? []), ...turnDiagnostics(response)];
 
     const reason = finishedReason(output);
+    // A refusal can finish the HTTP stream but still fail the turn.
+    if (response.scopedWeeklyLimit) output.diagnostics.push(scopedWeeklyDiagnostic(response.scopedWeeklyLimit));
     stream.push({ type: "done", reason, message: output });
     stream.end();
   } catch (error) {
