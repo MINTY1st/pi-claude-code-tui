@@ -321,3 +321,18 @@ test("T073 HTTP 200 でも拒否の error には既存の 3 診断だけを順�
   assert.equal(event.error.rawStopReason, "refusal");
   assert.deepEqual(event.error.diagnostics?.map((item) => item.type), withPlan);
 });
+
+test("T072 README は推定の根拠と限界、保存・共有範囲を説明し、構成図に実装を載せる", () => {
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const heading = "### Model-scoped weekly limit (estimate)";
+  assert.ok(readme.includes(heading));
+  const section = readme.split(heading)[1].split(/\n##/u)[0];
+  for (const phrase of [
+    /claude-code\.scoped-weekly-limit/u, /only successful Fable responses/iu, /estimate/iu,
+    /one comparison/iu, /not independent/iu, /may change/iu, /omit[^.]+missing or invalid/iu,
+    /Pi stores[^.]+session record/iu, /sharing or exporting[^.]+includes/iu, /not[^.]+`claude -p`/iu,
+  ]) assert.match(section, phrase);
+  const architecture = readFileSync(new URL("../docs/architecture.md", import.meta.url), "utf8");
+  assert.match(architecture.split("## Source map")[1], /shared\/.*scoped-weekly-limit\.ts/u);
+  assert.match(architecture.split("## The relay")[1].split("\n##")[0], /7d_oi/u);
+});
