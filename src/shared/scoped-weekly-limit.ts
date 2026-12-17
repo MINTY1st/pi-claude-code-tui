@@ -21,3 +21,9 @@ export function scopedWeeklyLimitDetails(
   const { usedFraction, resetsAt, observedAt } = window;
   return { v: 1, window: "7d_oi", usedFraction, resetsAt, observedAt, responseModel };
 }
+
+export const SCOPED_WEEKLY_LIMIT_DIAGNOSTIC = "claude-code.scoped-weekly-limit";
+
+export function scopedWeeklyDiagnostic(details: ScopedWeeklyLimitDetails) {
+  return { type: SCOPED_WEEKLY_LIMIT_DIAGNOSTIC, timestamp: details.observedAt, details };
+}

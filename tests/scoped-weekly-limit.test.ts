@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import { TurnRelay } from "../src/relay/turn-relay.ts";
-import { scopedWeeklyLimitDetails } from "../src/shared/scoped-weekly-limit.ts";
+import { scopedWeeklyDiagnostic, scopedWeeklyLimitDetails } from "../src/shared/scoped-weekly-limit.ts";
 import { rateLimitFromHeaders, scopedWeeklyFromHeaders } from "../src/relay/rate-limit-headers.ts";
 
 const fixture = readFileSync(new URL("./fixtures/scoped-weekly-limit.contract.json", import.meta.url));
@@ -131,4 +131,8 @@ test("T061 HTTP 429 ではヘッダーが揃っていても値を記録しない
   const { relay, send } = await testRelay(context, { ...valid, status: 429 });
   assert.equal(await send(), 429);
   assert.equal(relay.scopedWeekly, undefined);
+});
+
+test("T062 診断は契約と一致し、時刻には応答ヘッダーの観測時刻を使う", () => {
+  assert.deepEqual(scopedWeeklyDiagnostic(valid.diagnostic.details), valid.diagnostic);
 });

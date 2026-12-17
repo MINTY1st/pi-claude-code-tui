@@ -60,3 +60,20 @@ test("import は決めた向きにだけ向いている", () => {
   });
   assert.deepEqual(violations, []);
 });
+
+test("T071 週枠の取得は既存の中継と 7d_oi の 2 ヘッダーだけを使う", () => {
+  const rateHeaders = join(sourceRoot, "relay/rate-limit-headers.ts");
+  const details = join(sourceRoot, "shared/scoped-weekly-limit.ts");
+  assert.doesNotMatch(readFileSync(details, "utf8"), /\b(?:import|require)\b/u);
+  for (const path of sourceFiles(sourceRoot)) {
+    const source = readFileSync(path, "utf8");
+    assert.doesNotMatch(source, /scripts\/probe|["'`]\s*\/usage/u, path);
+    if (path !== rateHeaders) assert.doesNotMatch(source, /anthropic-ratelimit-unified-/iu, path);
+  }
+  const source = readFileSync(rateHeaders, "utf8");
+  assert.deepEqual(source.match(/anthropic-ratelimit-unified-[a-z0-9_-]*/giu), ["anthropic-ratelimit-unified-"]);
+  const names = [...source.matchAll(/(?:header\(headers, |PREFIX \+ )["'`]([^"'`]+)/gu)].map((match) => match[1]);
+  assert.deepEqual(names.sort(), [
+    "7d_oi-reset", "7d_oi-utilization", "overage-disabled-reason", "overage-status", "representative-claim", "reset", "status",
+  ]);
+});

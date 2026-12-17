@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -491,6 +491,33 @@ test("T035 回帰: -p モードは statusLine の変数があっても --setting
     }
     const expected = JSON.stringify({ env: { CLAUDE_CODE_EXTRA_BODY: JSON.stringify({ tools: [] }) }, showThinkingSummaries: true });
     assert.deepEqual((await readFile(settingsLog, "utf8")).trim().split("\n"), [expected, expected]);
+  } finally {
+    await closeClaudeProcesses();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("T068 -p モードはモデル別の週枠を参照せず、戻り値にも含めない", async () => {
+  const directory = new URL("../src/print/", import.meta.url);
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    if (entry.isFile()) assert.doesNotMatch(await readFile(join(entry.parentPath, entry.name), "utf8"), /scopedWeekly/u);
+  }
+  const root = await mkdtemp(join(tmpdir(), "pi-claude-code-print-week-"));
+  const executable = join(root, "fake-claude.mjs");
+  try {
+    await writeFile(executable, PRINT_MODE_FAKE, { mode: 0o755 });
+    const output = await runClaudeRequest({
+      model: "fable",
+      cwd: root,
+      frames: [{ type: "user", message: { role: "user", content: [{ type: "text", text: "hello" }] } }],
+      systemPrompt: "system",
+      manifest: [],
+      extraBody: { tools: [] },
+      env: { PI_CLAUDE_CODE_COMMAND: executable, SETTINGS_LOG: join(root, "settings.log") },
+      timeoutMs: 5_000,
+    });
+    assert.equal(output.message.stop_reason, "end_turn");
+    assert.ok(!Object.hasOwn(output, "scopedWeeklyLimit"));
   } finally {
     await closeClaudeProcesses();
     await rm(root, { recursive: true, force: true });
