@@ -40,6 +40,8 @@ Run `claude` once in your working directory, complete folder trust, and exit. Th
 
 Start Pi and select **Claude Code Subscription (Experimental)** in the model picker. Use `/claude-code-status` inside Pi to check detection and authentication.
 
+The picker uses the models available to your Claude Code account. Before discovery finishes or if it fails, the extension uses a fallback list from Claude Code 2.1.354: Default (Opus 5.6), Opus 5.6, Fable 5.2 (`fable`), Sonnet 5.6 and Haiku 5.5. Pi 1.11.0 includes pricing, context limits and tool-change support for these models. Older Pi versions may show zero cost and conservative limits for models missing from their catalog.
+
 To try a source checkout without other extensions:
 
 ```sh
@@ -98,7 +100,7 @@ Pi stores this diagnostic in the session record alongside `claude-code.rate-limi
 - Claude Code updates may break terminal-output detection. One live test timed out; retries passed, but the cause remains unknown.
 - Pi's prompt is carried in a user message, not as system-level instructions. Complex tool schemas may be simplified; mid-conversation tool changes work only on supported models.
 - Cross-provider tool-call IDs are normalized for Anthropic on outgoing replay only; saved history is unchanged.
-- `claude-opus-5-5` and `claude-fable-5-1` reject both `disabled` and `between_tools` for turning thinking off, so requests with reasoning off fail with HTTP 400 on those models. `claude-sonnet-5-5` uses `between_tools`; other models use `disabled`.
+- [Sonnet 5.6](https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide#turn-off-up-front-thinking), Opus 5.6 and Fable 5.2 require adaptive thinking. Choose `low` to reduce thinking. Forcing reasoning off returns HTTP 400, as on Opus 5.5 and Fable 5.1. Only Sonnet 5.5 uses `between_tools` for off; Sonnet 5.6 rejects both `between_tools` and `disabled`.
 - Thinking text shown in Pi is an API-generated summary and may be in English regardless of the conversation language.
 - Each call replays Pi's history after `/clear`, rather than resuming a native Claude Code conversation. Only the first upstream request is forwarded; additional requests in that call are rejected.
 - One process is cached per session, two across the extension, with a 15-minute idle expiry. When the cache is full, a new session closes the least recently used idle process to take its place; if every cached process is busy, the new session uses a disposable worker. Concurrent requests and requests without a session ID use disposable workers.

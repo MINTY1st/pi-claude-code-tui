@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { clampThinkingLevel, getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import {
   CLAUDE_CODE_MODELS,
   modelForDiscoveredRoute,
@@ -74,10 +75,25 @@ test("T002 maps discovered aliases to stable canonical Pi model ids", () => {
   assert.equal(future.cost.input, 0);
 });
 
-test("thinkingOffShape returns between_tools only for claude-sonnet-5-5", () => {
+test("T003 Pi excludes off for adaptive-only models but allows it for Haiku", () => {
+  for (const model of CLAUDE_CODE_MODELS) {
+    const haiku = model.id === "claude-haiku-5-5";
+    assert.equal(getSupportedThinkingLevels(model).includes("off"), haiku, model.id);
+    if (model.id.endsWith("-5-6") || model.id === "default") {
+      assert.equal(clampThinkingLevel(model, "off"), "low", model.id);
+    }
+  }
+});
+
+test("T003 thinkingOffShape returns between_tools only for claude-sonnet-5-5", () => {
   assert.equal(thinkingOffShape("claude-sonnet-5-5"), "between_tools");
   assert.equal(thinkingOffShape("claude-sonnet-5-5[1m]"), "between_tools");
   for (const model of [
+    "sonnet",
+    "claude-sonnet-5-6",
+    "claude-sonnet-5-6[1m]",
+    "claude-opus-5-6",
+    "claude-fable-5-2",
     "claude-opus-5-5",
     "claude-fable-5-1",
     "claude-haiku-5-5",
@@ -111,9 +127,9 @@ test("thinkingOffShape follows the model that discovery resolves", () => {
   };
   modelFromDiscovery({ ...defaultInfo, resolvedModel: "claude-sonnet-5-5[1m]" });
   assert.equal(thinkingOffShape("default"), "between_tools");
-  modelFromDiscovery({ ...defaultInfo, resolvedModel: "claude-opus-5-5[1m]" });
+  modelFromDiscovery({ ...defaultInfo, resolvedModel: "claude-sonnet-5-6[1m]" });
   assert.equal(thinkingOffShape("default"), "disabled");
   modelFromDiscovery({ ...defaultInfo, resolvedModel: undefined });
   assert.equal(thinkingOffShape("default"), "disabled");
-  modelFromDiscovery({ ...defaultInfo, resolvedModel: "claude-opus-5-5[1m]" });
+  modelFromDiscovery({ ...defaultInfo, resolvedModel: "claude-opus-5-6" });
 });
