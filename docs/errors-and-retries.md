@@ -35,7 +35,7 @@ Pi retries an assistant error when its message matches pi-ai's retry patterns (`
 | Billing / usage credits | message contains `billing` | No |
 | Malformed stream, incomplete usage | none | No |
 
-For a drop while reading a 4xx body, only the error's name and code are included, so words in its message cannot accidentally make it retryable. The upstream error text is still included, so a 4xx whose text contains a word from pi-ai's patterns (such as `overloaded`) may be retried.
+For a drop while reading a 4xx body, the final message identifies the relay failure as `disconnect` without the socket error. Pi 1.11.0 treats even a bare code such as `ECONNRESET` as retryable. The upstream error text is still included, so a 4xx whose text contains a word from pi-ai's patterns (such as `overloaded`) may be retried.
 
 Pi's own retry must be enabled (`retry.enabled` in Pi's settings, which is on by default).
 

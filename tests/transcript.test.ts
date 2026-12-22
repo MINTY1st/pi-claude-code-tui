@@ -221,18 +221,18 @@ test("normalizes tool schemas and builds native generation fields", () => {
   });
 });
 
-test("buildExtraBody summarizes adaptive thinking for every reasoning level and route", () => {
-  assert.deepEqual(buildExtraBody("claude-opus-5-5", [], { reasoning: "high" }), {
+test("T003 buildExtraBody summarizes adaptive thinking for every reasoning level and route", () => {
+  assert.deepEqual(buildExtraBody("claude-opus-5-6", [], { reasoning: "high" }), {
     tools: [],
     thinking: { type: "adaptive", display: "summarized" },
     output_config: { effort: "high" },
   });
   for (const reasoning of ["low", "medium", "xhigh"] as const) {
-    const body = buildExtraBody("claude-sonnet-5", [], { reasoning });
+    const body = buildExtraBody("claude-sonnet-5-6", [], { reasoning });
     assert.deepEqual(body.thinking, { type: "adaptive", display: "summarized" });
     assert.deepEqual(body.output_config, { effort: reasoning });
   }
-  for (const modelId of ["claude-future-1", "claude-opus-5-5[1m]"]) {
+  for (const modelId of ["claude-future-1", "claude-opus-5-6[1m]"]) {
     assert.deepEqual(buildExtraBody(modelId, [], { reasoning: "minimal" }).thinking, {
       type: "adaptive",
       display: "summarized",
@@ -261,8 +261,11 @@ test("buildExtraBody turns thinking off with between_tools on claude-sonnet-5-5"
   assert.deepEqual(buildExtraBody("claude-sonnet-5-5[1m]", [], {}), expected);
 });
 
-test("buildExtraBody keeps thinking disabled on models outside the between_tools list", () => {
+test("T003 buildExtraBody sends disabled if a caller forces off outside the between_tools list", () => {
   for (const modelId of [
+    "claude-sonnet-5-6",
+    "claude-opus-5-6",
+    "claude-fable-5-2",
     "claude-haiku-5-5",
     "claude-sonnet-5",
     "claude-haiku-4-5-20251001",
