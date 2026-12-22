@@ -21,11 +21,11 @@ test("ロックファイルと動作条件がパッケージ定義に一致す�
   assert.deepEqual(lock.packages[""].engines, manifest.engines);
 });
 
-test("型検査と単体テストには、実行環境の Pi と同じ 1.5.0 の pi-ai と pi-coding-agent を使う", () => {
-  for (const dependency of ["@earendil-works/pi-ai", "@earendil-works/pi-coding-agent"]) {
-    assert.equal(manifest.devDependencies[dependency], "^1.5.0", dependency);
-    assert.equal(lock.packages[""].devDependencies[dependency], "^1.5.0", dependency);
-    assert.equal(lock.packages[`node_modules/${dependency}`].version, "1.5.0", dependency);
+test("T001 型検査と単体テストには Opus・Sonnet 5.6 を収録した Pi 1.11.0 を使う", () => {
+  for (const dependency of ["@earendil-works/pi-ai", "@earendil-works/pi-agent-core", "@earendil-works/pi-coding-agent"]) {
+    assert.equal(manifest.devDependencies[dependency], "^1.11.0", dependency);
+    assert.equal(lock.packages[""].devDependencies[dependency], "^1.11.0", dependency);
+    assert.equal(lock.packages[`node_modules/${dependency}`].version, "1.11.0", dependency);
   }
 });
 
