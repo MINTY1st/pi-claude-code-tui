@@ -99,16 +99,16 @@ test("status 200 と 5xx の切断は connection lost を付け、Pi が再試�
   }
 });
 
-test("4xx の本文読み取り中の切断は、message を出さず Pi も再試行しない", () => {
-  for (const status of [400, 499]) {
-    const message = incompleteUpstreamMessage(
-      outcome({ status, failure: relayFailure("disconnect", coded("socket hang up", "ECONNRESET")), errorText: "prompt is invalid" }),
-    );
+test("T005 4xx 本文の切断でソケットの再試行語を出さず、429 だけは Pi が再試行する", () => {
+  for (const [status, code] of [[400, "ECONNRESET"], [499, "EPIPE"], [429, "ETIMEDOUT"]] as const) {
+    const failure = relayFailure("disconnect", coded("socket hang up", code));
+    const message = incompleteUpstreamMessage(outcome({ status, failure, errorText: "prompt is invalid" }));
+    assert.equal(failure.detail, `Error [${code}]: socket hang up`);
     assert.equal(
       message,
-      `Incomplete Claude Code upstream response (status ${status}, capture incomplete, relay failure Error [ECONNRESET], upstream said: prompt is invalid)`,
+      `Incomplete Claude Code upstream response (status ${status}, capture incomplete, relay failure disconnect, upstream said: prompt is invalid)`,
     );
-    assert.equal(retryable(message), false);
+    assert.equal(retryable(message), status === 429);
   }
 });
 

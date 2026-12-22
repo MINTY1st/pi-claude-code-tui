@@ -7,7 +7,7 @@ export type RelayFailureKind = "request" | "connect" | "disconnect" | "capture";
 
 export interface RelayFailure {
   kind: RelayFailureKind;
-  /** name と code だけ。4xx の本文読み取り中の切断で、message の再試行語を最終文言に出さないために使う */
+  /** 診断用の name と code。再試行判定に使う最終文言とは分ける */
   summary: string;
   detail: string;
 }
@@ -74,7 +74,8 @@ export function isTransientRelayFailure(outcome: Pick<RelayOutcome, "status" | "
 function failureText(outcome: Pick<RelayOutcome, "status" | "failure">): string | undefined {
   const failure = outcome.failure;
   if (!failure) return undefined;
-  return failure.kind === "disconnect" && isClientError(outcome.status) ? failure.summary : failure.detail;
+  // Pi 1.11.0 は ECONNRESET などのコードだけでも再試行するため、4xx の本文受信中なら種別だけを出す。
+  return failure.kind === "disconnect" && isClientError(outcome.status) ? failure.kind : failure.detail;
 }
 
 export function incompleteUpstreamMessage(outcome: RelayOutcome): string {
