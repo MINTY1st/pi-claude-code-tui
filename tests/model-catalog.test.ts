@@ -2,46 +2,56 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   CLAUDE_CODE_MODELS,
+  modelForDiscoveredRoute,
   modelFromDiscovery,
   nativeModel,
   supportsNativeToolChanges,
   thinkingOffShape,
 } from "../src/shared/model-catalog.ts";
 
-test("fallback catalog matches Claude Code's selectable model families", () => {
-  assert.deepEqual(
-    CLAUDE_CODE_MODELS.map((model) => model.id),
-    [
-      "default",
-      "claude-opus-5-5",
-      "claude-fable-5-2",
-      "claude-sonnet-5-5",
-      "claude-haiku-5-5",
-    ],
-  );
-  assert.equal(nativeModel("default"), "default");
-  assert.equal(nativeModel("claude-opus-5-5"), "opus");
-  assert.equal(nativeModel("claude-fable-5-2"), "claude-fable-5-2[1m]");
-  assert.equal(nativeModel("claude-sonnet-5-5"), "sonnet");
-  assert.equal(nativeModel("claude-haiku-5-5"), "haiku");
-  assert.equal(supportsNativeToolChanges("default"), true);
-  assert.equal(supportsNativeToolChanges("claude-opus-5-5"), true);
-  assert.equal(supportsNativeToolChanges("claude-sonnet-5-5"), true);
+test("T002 fallback ids, native routes and aliases match Claude Code 2.1.354", () => {
+  const routes = [
+    ["default", "default"],
+    ["claude-opus-5-6", "opus"],
+    ["claude-fable-5-2", "fable"],
+    ["claude-sonnet-5-6", "sonnet"],
+    ["claude-haiku-5-5", "haiku"],
+  ] as const;
+  assert.deepEqual(CLAUDE_CODE_MODELS.map((model) => model.id), routes.map(([id]) => id));
+  for (const [id, route] of routes) {
+    assert.equal(nativeModel(id), route);
+    assert.equal(modelForDiscoveredRoute(route)?.id, id);
+    assert.equal(supportsNativeToolChanges(id), true, id);
+  }
+  assert.equal(nativeModel("opus[1m]"), "claude-opus-5-6[1m]");
+  assert.equal(nativeModel("sonnet[1m]"), "claude-sonnet-5-6[1m]");
   assert.equal(supportsNativeToolChanges("claude-sonnet-5"), false);
 });
 
-test("maps discovered aliases to stable canonical Pi model ids", () => {
+test("T002 discovery without resolvedModel uses current aliases but explicit older routes win", () => {
+  const info = { displayName: "Sonnet", description: "Efficient", supportsAdaptiveThinking: true };
+  assert.equal(modelFromDiscovery({ ...info, value: "sonnet" }).id, "claude-sonnet-5-6");
+  assert.equal(modelFromDiscovery({ ...info, value: "sonnet", resolvedModel: "claude-sonnet-5-5[1m]" }).id, "claude-sonnet-5-5");
+  assert.equal(nativeModel("claude-sonnet-5-5"), "sonnet");
+  const fable = { displayName: "Fable", description: "Fable 5.2", supportsAdaptiveThinking: true };
+  assert.equal(modelFromDiscovery({ ...fable, value: "claude-fable-5-2[1m]" }).id, "claude-fable-5-2");
+  assert.equal(nativeModel("claude-fable-5-2"), "claude-fable-5-2[1m]");
+  modelFromDiscovery({ ...fable, value: "fable" });
+  assert.equal(nativeModel("claude-fable-5-2"), "fable");
+});
+
+test("T002 maps discovered aliases to stable canonical Pi model ids", () => {
   const opus = modelFromDiscovery({
     value: "opus[1m]",
-    resolvedModel: "claude-opus-5-5[1m]",
+    resolvedModel: "claude-opus-5-6[1m]",
     displayName: "Opus (1M context)",
-    description: "Opus 5.5 with 1M context",
+    description: "Opus 5.6 with 1M context",
     supportsEffort: true,
     supportedEffortLevels: ["low", "high", "max"],
     supportsAdaptiveThinking: true,
   });
-  assert.equal(opus.id, "claude-opus-5-5");
-  assert.equal(opus.name, "Claude Opus 5.5");
+  assert.equal(opus.id, "claude-opus-5-6");
+  assert.equal(opus.name, "Claude Opus 5.6");
   assert.equal(opus.contextWindow, 1_000_000);
   assert.deepEqual(opus.cost, { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 });
   assert.deepEqual(opus.thinkingLevelMap, {

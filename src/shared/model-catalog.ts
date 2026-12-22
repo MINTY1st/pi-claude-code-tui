@@ -19,6 +19,7 @@ export interface DiscoveredClaudeModel {
   supportsAdaptiveThinking?: boolean;
   supportsFastMode?: boolean;
   supportsAutoMode?: boolean;
+  supportsThinkingOff?: boolean;
 }
 
 // Pi exposes providers/all to extensions, but not individual generated model files.
@@ -33,50 +34,52 @@ const THINKING_OFF_SHAPE_BY_ID = new Map<string, ThinkingOffShape>();
 // Claude Code のカタログの supportsThinkingOff は全モデル false でこの違いを表さないため、実測した ID を持つ
 const BETWEEN_TOOLS_THINKING_OFF_IDS: ReadonlySet<string> = new Set(["claude-sonnet-5-5"]);
 
-// Claude Code 2.1.333 が initialize で返したカタログの写し（2026-12-05 実測）。起動直後と探索に失敗したときに使う
+// Claude Code 2.1.354 が initialize で返したカタログの写し（2026-12-22 実測）。起動直後と探索に失敗したときに使う
 const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
   {
     value: "default",
-    resolvedModel: "claude-opus-5-5",
+    resolvedModel: "claude-opus-5-6",
     displayName: "Default (recommended)",
-    description: "Opus 5.5 · Best for everyday, complex tasks",
+    description: "Opus 5.6 · For complex work and everyday tasks",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
-    supportsFastMode: true,
     supportsAutoMode: true,
+    supportsThinkingOff: false,
   },
   {
     value: "opus",
-    resolvedModel: "claude-opus-5-5",
+    resolvedModel: "claude-opus-5-6",
     displayName: "Opus",
-    description: "Opus 5.5 · Best for everyday, complex tasks",
+    description: "Opus 5.6 · For complex work and everyday tasks",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
-    supportsFastMode: true,
     supportsAutoMode: true,
+    supportsThinkingOff: false,
   },
   {
-    value: "claude-fable-5-2[1m]",
+    value: "fable",
     resolvedModel: "claude-fable-5-2",
     displayName: "Fable",
-    description: "Fable 5.2 · Most capable for your hardest and longest-running tasks",
+    description: "Fable 5.2 · For your toughest challenges",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
     supportsFastMode: true,
     supportsAutoMode: true,
+    supportsThinkingOff: false,
   },
   {
     value: "sonnet",
-    resolvedModel: "claude-sonnet-5-5",
+    resolvedModel: "claude-sonnet-5-6",
     displayName: "Sonnet",
-    description: "Sonnet 5.5 · Efficient for routine tasks",
+    description: "Sonnet 5.6 · Most efficient for simpler tasks",
     supportsEffort: true,
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
+    supportsThinkingOff: false,
   },
   {
     value: "haiku",
@@ -87,14 +90,15 @@ const FALLBACK_DISCOVERY: DiscoveredClaudeModel[] = [
     supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
     supportsAdaptiveThinking: true,
     supportsAutoMode: true,
+    supportsThinkingOff: false,
   },
 ];
 
 const ALIASES: Record<string, string> = {
-  sonnet: "claude-sonnet-5-5",
+  sonnet: "claude-sonnet-5-6",
   haiku: "claude-haiku-5-5",
   "claude-haiku-4-5": "claude-haiku-4-5-20251001",
-  opus: "claude-opus-5-5",
+  opus: "claude-opus-5-6",
   fable: "claude-fable-5-2",
 };
 
